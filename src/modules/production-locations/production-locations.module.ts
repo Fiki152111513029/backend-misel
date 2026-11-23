@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { GroupLinesModule } from '../group-lines/group-lines.module';
 import { ProductionLocationController } from './controllers/production-location.controller';
 import { PRODUCTION_LOCATIONS_REPOSITORY } from './repositories/production-location-repository.interface';
 import { ProductionLocationRepository } from './repositories/production-location.repository';
@@ -12,6 +13,9 @@ import { ExportProductionLocationsUseCase } from './use-cases/export-production-
 import { ImportProductionLocationsUseCase } from './use-cases/import-production-locations.use-case';
 
 @Module({
+  // The create/update use-cases check that a Group Line exists before
+  // pointing a location at it.
+  imports: [GroupLinesModule],
   controllers: [ProductionLocationController],
   providers: [
     {

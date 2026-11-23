@@ -4,12 +4,21 @@ export interface CreateProductionLocationData {
   name: string;
   iRaypleLocationCode: string;
   isActive?: boolean;
+  /** Which Group Line draws this location on the map; null for none. */
+  groupLineId?: string | null;
 }
 
 export interface UpdateProductionLocationData {
   name?: string;
   iRaypleLocationCode?: string;
   isActive?: boolean;
+  /**
+   * Which Group Line draws this location on the map.
+   *
+   * undefined leaves it alone, null takes it out of its group — the two
+   * go straight to Prisma, which draws the same distinction.
+   */
+  groupLineId?: string | null;
   status?: ProductionLocationStatus;
 }
 
@@ -24,8 +33,19 @@ export interface FindAllProductionLocationsParams {
   sortOrder: SortOrder;
 }
 
+/**
+ * A location with the Group Line it belongs to, if any.
+ *
+ * The group rides along rather than being looked up per row: the table
+ * shows its name and its colour swatch, and the Factory Map needs the
+ * colour to draw the block.
+ */
+export interface ProductionLocationWithGroup extends ProductionLocation {
+  groupLine: { id: string; name: string; color: string } | null;
+}
+
 export interface FindAllProductionLocationsResult {
-  items: ProductionLocation[];
+  items: ProductionLocationWithGroup[];
   total: number;
 }
 

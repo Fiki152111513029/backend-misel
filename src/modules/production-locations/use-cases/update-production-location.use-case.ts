@@ -6,6 +6,8 @@ import {
 } from '@nestjs/common';
 import { isUniqueConstraintViolation } from '../../../common/utils/prisma-errors';
 import { UpdateProductionLocationDto } from '../dto/update-production-location.dto';
+import { GROUP_LINES_REPOSITORY } from '../../group-lines/repositories/group-line-repository.interface';
+import type { IGroupLinesRepository } from '../../group-lines/repositories/group-line-repository.interface';
 import { PRODUCTION_LOCATIONS_REPOSITORY } from '../repositories/production-location-repository.interface';
 import type { IProductionLocationsRepository } from '../repositories/production-location-repository.interface';
 
@@ -14,6 +16,8 @@ export class UpdateProductionLocationUseCase {
   constructor(
     @Inject(PRODUCTION_LOCATIONS_REPOSITORY)
     private readonly productionLocationsRepository: IProductionLocationsRepository,
+    @Inject(GROUP_LINES_REPOSITORY)
+    private readonly groupLinesRepository: IGroupLinesRepository,
   ) {}
 
   async execute(id: string, dto: UpdateProductionLocationDto) {
@@ -43,6 +47,15 @@ export class UpdateProductionLocationUseCase {
         );
       if (codeTaken) {
         throw new BadRequestException('iRayple Location Code already in use');
+      }
+    }
+
+    // Truthy, so clearing the group (null) goes straight through --
+    // there is nothing to verify about removing one.
+    if (dto.groupLineId) {
+      const group = await this.groupLinesRepository.findById(dto.groupLineId);
+      if (!group) {
+        throw new BadRequestException('Group Line not found');
       }
     }
 

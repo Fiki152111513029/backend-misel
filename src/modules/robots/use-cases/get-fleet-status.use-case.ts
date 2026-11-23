@@ -7,6 +7,14 @@ import { RobotTelemetryService } from '../services/robot-telemetry.service';
 
 export interface FleetStatusRow {
   unitId: string;
+  /**
+   * The robot's own name, as an admin set it on the Robots page.
+   *
+   * unitId is its device serial, which is what RCS speaks but not what
+   * anyone on the floor calls it — the AMR Status card shows this
+   * instead.
+   */
+  name: string;
   status: string | null;
   mission: string | null;
   load: string | null;
@@ -47,6 +55,7 @@ export class GetFleetStatusUseCase {
         const isInTask = (robot.state ?? '').toLowerCase().includes('task');
         return {
           unitId: robot.amrDeviceSerialNo,
+          name: robot.name,
           status: robot.state,
           mission: isInTask ? await this.resolveMission(robot.id) : null,
           load: robot.payload,

@@ -625,6 +625,36 @@ model ParkingArea {
   @@map("parking_areas")
 }
 
+/// A named region of the factory floor that Warehouse and Production
+/// Locations can be assigned to, so the Factory Map can draw them as one
+/// labelled block instead of a scatter of identical node icons.
+///
+/// Purely presentational: nothing in the task, bin or routing logic reads
+/// it. A location with no group behaves exactly as it did before.
+model GroupLine {
+  id        String    @id @default(uuid())
+  name      String
+  /// Fill colour on the map, as a CSS hex like "#22C55E".
+  ///
+  /// Stored per group rather than derived from the name: the floor already
+  /// has its own colour conventions for areas, and a hash-of-the-name
+  /// palette would fight them.
+  color     String    @default("#22C55E")
+  isActive  Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  warehouseLocations  WarehouseLocation[]
+  productionLocations ProductionLocation[]
+
+  // `name` uniqueness is enforced by a partial unique index (WHERE
+  // "deletedAt" IS NULL, see migration) so a soft-deleted row's name can
+  // be reused.
+  @@index([name])
+  @@map("group_lines")
+}
+
 model WarehouseLocation {
   id                  String                   @id @default(uuid())
   name                String
@@ -658,15 +688,22 @@ model WarehouseLocation {
   /// Its own column for the same reason as binContent: `status` drives
   /// Trolley Task's destination picking and must not learn a third meaning.
   pickedEmptyAt       DateTime?
+  /// Which Group Line this location is drawn inside on the Factory Map.
+  /// Null means it is drawn on its own, as every location was before
+  /// groups existed.
+  groupLineId         String?
   createdAt           DateTime                 @default(now())
   updatedAt           DateTime                 @updatedAt
   deletedAt           DateTime?
+
+  groupLine GroupLine? @relation(fields: [groupLineId], references: [id])
 
   // `name`/`iRaypleLocationCode` uniqueness is enforced by partial unique
   // indexes (WHERE "deletedAt" IS NULL, see migration) so a soft-deleted
   // row's name/code can be reused.
   @@index([name])
   @@index([iRaypleLocationCode])
+  @@index([groupLineId])
   @@map("warehouse_locations")
 }
 
@@ -683,15 +720,22 @@ model ProductionLocation {
   // picks up from here again (Production->Warehouse), see
   // CreateTrolleyActivityUseCase.
   status              ProductionLocationStatus?
+  /// Which Group Line this location is drawn inside on the Factory Map.
+  /// Null means it is drawn on its own, as every location was before
+  /// groups existed.
+  groupLineId         String?
   createdAt           DateTime                  @default(now())
   updatedAt           DateTime                  @updatedAt
   deletedAt           DateTime?
+
+  groupLine GroupLine? @relation(fields: [groupLineId], references: [id])
 
   // `name`/`iRaypleLocationCode` uniqueness is enforced by partial unique
   // indexes (WHERE "deletedAt" IS NULL, see migration) so a soft-deleted
   // row's name/code can be reused.
   @@index([name])
   @@index([iRaypleLocationCode])
+  @@index([groupLineId])
   @@map("production_locations")
 }
 

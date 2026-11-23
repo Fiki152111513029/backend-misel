@@ -42,6 +42,16 @@ export interface LocationCodesResult {
   warehouseCodes: string[];
   // Same, for Production Location.
   productionCodes: string[];
+  /**
+   * Group Lines and the location codes assigned to each, so the Factory
+   * Map can draw one labelled block around them instead of a scatter of
+   * identical node icons.
+   *
+   * Groups with no codes are left out: there is nothing to draw a box
+   * around, and an empty group would otherwise render as a zero-sized
+   * rectangle somewhere near the origin.
+   */
+  groups: { id: string; name: string; color: string; codes: string[] }[];
 }
 
 @Injectable()
@@ -58,6 +68,7 @@ export class GetLocationCodesUseCase {
       parkingAreas,
       warehouseLocations,
       productionLocations,
+      groupLines,
     ] = await Promise.all([
       this.prisma.quarantineArea.findMany({
         where: { deletedAt: null },
@@ -85,13 +96,38 @@ export class GetLocationCodesUseCase {
       }),
       this.prisma.warehouseLocation.findMany({
         where: { deletedAt: null },
-        select: { iRaypleLocationCode: true, status: true },
+        select: {
+          iRaypleLocationCode: true,
+          status: true,
+          groupLineId: true,
+        },
       }),
       this.prisma.productionLocation.findMany({
         where: { deletedAt: null },
-        select: { iRaypleLocationCode: true, status: true },
+        select: {
+          iRaypleLocationCode: true,
+          status: true,
+          groupLineId: true,
+        },
+      }),
+      this.prisma.groupLine.findMany({
+        where: { deletedAt: null, isActive: true },
+        select: { id: true, name: true, color: true },
+        orderBy: { name: 'asc' },
       }),
     ]);
+
+    // Built from the locations rather than from the group's own relation:
+    // the two location tables are already loaded above, so this costs
+    // nothing extra, and it keeps the codes in one list per group whichever
+    // table they came from.
+    const codesByGroup = new Map<string, string[]>();
+    for (const row of [...warehouseLocations, ...productionLocations]) {
+      if (!row.groupLineId) continue;
+      const bucket = codesByGroup.get(row.groupLineId);
+      if (bucket) bucket.push(row.iRaypleLocationCode);
+      else codesByGroup.set(row.groupLineId, [row.iRaypleLocationCode]);
+    }
 
     const codes = [
       ...quarantineAreas,
@@ -119,6 +155,12 @@ export class GetLocationCodesUseCase {
       productionCodes: [
         ...new Set(productionLocations.map((row) => row.iRaypleLocationCode)),
       ],
+      groups: groupLines
+        .map((group) => ({
+          ...group,
+          codes: codesByGroup.get(group.id) ?? [],
+        }))
+        .filter((group) => group.codes.length > 0),
     };
   }
 }

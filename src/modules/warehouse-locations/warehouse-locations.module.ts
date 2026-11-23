@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { GroupLinesModule } from '../group-lines/group-lines.module';
 import { WarehouseLocationController } from './controllers/warehouse-location.controller';
 import { WAREHOUSE_LOCATIONS_REPOSITORY } from './repositories/warehouse-location-repository.interface';
 import { WarehouseLocationRepository } from './repositories/warehouse-location.repository';
@@ -12,6 +13,9 @@ import { ExportWarehouseLocationsUseCase } from './use-cases/export-warehouse-lo
 import { ImportWarehouseLocationsUseCase } from './use-cases/import-warehouse-locations.use-case';
 
 @Module({
+  // The create/update use-cases check that a Group Line exists before
+  // pointing a location at it.
+  imports: [GroupLinesModule],
   controllers: [WarehouseLocationController],
   providers: [
     {

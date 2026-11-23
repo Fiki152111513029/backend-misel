@@ -490,6 +490,27 @@ const PERMISSIONS: PermissionSeed[] = [
     name: 'Delete Trolley',
     description: 'Delete trolleys',
   },
+  // Group Line
+  {
+    code: 'group-line.create',
+    name: 'Create Group Line',
+    description: 'Create new group lines',
+  },
+  {
+    code: 'group-line.read',
+    name: 'Read Group Line',
+    description: 'View group lines',
+  },
+  {
+    code: 'group-line.update',
+    name: 'Update Group Line',
+    description: 'Update group lines',
+  },
+  {
+    code: 'group-line.delete',
+    name: 'Delete Group Line',
+    description: 'Delete group lines',
+  },
   // Trolley Category
   {
     code: 'trolley-category.create',

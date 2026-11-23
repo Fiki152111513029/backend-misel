@@ -11,6 +11,13 @@ import {
 
 const NOT_DELETED: Prisma.WarehouseLocationWhereInput = { deletedAt: null };
 
+// Only what the table and the map actually draw. The whole group row
+// would also carry its timestamps and its own location counts, which
+// nothing here reads.
+const GROUP_INCLUDE = {
+  groupLine: { select: { id: true, name: true, color: true } },
+} satisfies Prisma.WarehouseLocationInclude;
+
 @Injectable()
 export class WarehouseLocationRepository
   implements IWarehouseLocationsRepository
@@ -30,6 +37,7 @@ export class WarehouseLocationRepository
     const [items, total] = await this.prisma.$transaction([
       this.prisma.warehouseLocation.findMany({
         where,
+        include: GROUP_INCLUDE,
         orderBy: { [params.sortBy]: params.sortOrder },
         skip: (params.page - 1) * params.limit,
         take: params.limit,
@@ -43,6 +51,7 @@ export class WarehouseLocationRepository
   findById(id: string) {
     return this.prisma.warehouseLocation.findFirst({
       where: { id, ...NOT_DELETED },
+      include: GROUP_INCLUDE,
     });
   }
 

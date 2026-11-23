@@ -4,6 +4,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
 } from 'class-validator';
 
@@ -24,4 +25,17 @@ export class CreateWarehouseLocationDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Group Line id — groups this location with others into one labelled block on the Factory Map. null takes it out of its group.',
+    nullable: true,
+  })
+  // @IsOptional() skips both undefined and null, which is what is wanted:
+  // undefined on a PATCH means "leave the group alone", null means "take
+  // it out of its group". Typed to match, since null is the only way the
+  // form can ungroup a location.
+  @IsOptional()
+  @IsUUID()
+  groupLineId?: string | null;
 }
