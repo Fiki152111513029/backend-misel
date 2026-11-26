@@ -18,6 +18,13 @@ function build(
     createThrows?: boolean;
     /** Route starts on a warehouse bin RCS reports as empty. */
     emptyPickup?: boolean;
+    /**
+     * Runs already parked, oldest first — what findWaitingForBin returns.
+     *
+     * A send whose bins are ready still has to queue behind one of these
+     * when it wants the same reading on the same node.
+     */
+    waitingAhead?: { waitingForCode: string; waitingForStatus: string }[];
   } = {},
 ) {
   const controlTask = {
@@ -51,6 +58,11 @@ function build(
     findActiveByControlTaskId: jest
       .fn()
       .mockResolvedValue(overrides.activeRun ?? null),
+    // Nobody queued by default, so a ready route goes straight out — the
+    // queue-jump guard only engages when this returns someone.
+    findWaitingForBin: jest
+      .fn()
+      .mockResolvedValue(overrides.waitingAhead ?? []),
   };
 
   // By default no warehouse leg on the route, so the bin check
@@ -246,5 +258,67 @@ describe('ReleaseCustomTaskUseCase', () => {
     });
     await expect(useCase.execute(CODE, 'operator-1')).rejects.toThrow();
     expect(publish).not.toHaveBeenCalled();
+  });
+});
+
+// Bins being ready is not enough on its own. A task parked on the same
+// node has been waiting since before this one was sent, and letting the
+// newer one go hands it the rack the older one has been standing by for.
+describe('ReleaseCustomTaskUseCase — queueing behind an earlier request', () => {
+  it('parks a ready task behind one already waiting on the same node', async () => {
+    const { useCase, addTask, create } = build({
+      // The default route is a round trip on T1B, so T1B is what this
+      // send needs a rack on — the same thing the parked run wants.
+      waitingAhead: [{ waitingForCode: 'T1B', waitingForStatus: '2' }],
+    });
+
+    const result = await useCase.execute(CODE, 'user-1');
+
+    expect(addTask).not.toHaveBeenCalled();
+    expect(result.queued).toBe(true);
+    expect(result.waitingForCode).toBe('T1B');
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        waitingForCode: 'T1B',
+        waitingForStatus: '2',
+      }),
+    );
+  });
+
+  // Opposite needs are not competition: one is waiting for a rack to
+  // arrive, the other for the slot to clear. Parking one behind the other
+  // would make each wait on what the other is trying to undo.
+  it('goes straight out when the one waiting needs the opposite reading', async () => {
+    const { useCase, addTask } = build({
+      waitingAhead: [{ waitingForCode: 'T1B', waitingForStatus: '0' }],
+    });
+
+    const result = await useCase.execute(CODE, 'user-1');
+
+    expect(addTask).toHaveBeenCalled();
+    expect(result.queued).toBe(false);
+  });
+
+  it('goes straight out when the queue is waiting on a different node', async () => {
+    const { useCase, addTask } = build({
+      waitingAhead: [{ waitingForCode: 'WRL99', waitingForStatus: '2' }],
+    });
+
+    const result = await useCase.execute(CODE, 'user-1');
+
+    expect(addTask).toHaveBeenCalled();
+    expect(result.queued).toBe(false);
+  });
+
+  it('tells the warehouse which rack the queued task is waiting for', async () => {
+    const { useCase, publishWarehouseNotice } = build({
+      waitingAhead: [{ waitingForCode: 'T1B', waitingForStatus: '2' }],
+    });
+
+    await useCase.execute(CODE, 'user-1');
+
+    expect(publishWarehouseNotice).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'pickup-held', nodeCode: 'T1B' }),
+    );
   });
 });

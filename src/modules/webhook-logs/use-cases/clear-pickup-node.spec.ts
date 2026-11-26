@@ -13,6 +13,9 @@ const ORDER_ID = 'A120261026120000';
 const PICKED = '21';
 const PICKING = '20';
 const RUNNING = '6';
+const COMPLETED = '8';
+// A second tracked warehouse node, for routes with a stop in the middle.
+const WRL13 = 'WRL13';
 
 function build(options: {
   /** taskPath of the Custom Task behind the order; null = not a Custom Task. */
@@ -25,6 +28,16 @@ function build(options: {
   trolley?: boolean;
   /** Whether the Trolley Activity has a transit stop not yet stamped. */
   transitUnstamped?: boolean;
+  /**
+   * What RCS reports for getTaskOrderStatus — step number to node code.
+   *
+   * The webhook carries no location, so this mapping is the only thing
+   * that says WHERE a Picked or Placed actually happened. Undefined makes
+   * the call throw, standing in for RCS being unreachable.
+   */
+  progress?: Record<number, string>;
+  /** Whether the drop node already carries the finished-goods flag. */
+  alreadyFinishGood?: boolean;
 } = {}) {
   const webhookLogsRepository = {
     createLog: jest.fn().mockResolvedValue(undefined),
@@ -84,6 +97,7 @@ function build(options: {
             ? {
                 id: 'loc-1',
                 iRaypleLocationCode: WRL12,
+                binContent: options.alreadyFinishGood ? 'FINISH_GOOD' : null,
                 pickedEmptyAt: options.stamped
                   ? new Date('2026-11-10T07:00:00Z')
                   : null,
@@ -100,9 +114,18 @@ function build(options: {
   const publish = jest.fn();
   const publishWarehouseNotice = jest.fn();
 
+  const getTaskOrderStatus = options.progress
+    ? jest.fn().mockResolvedValue(
+        Object.entries(options.progress).map(([seq, qrContent]) => ({
+          subTaskSeq: Number(seq),
+          qrContent,
+        })),
+      )
+    : jest.fn().mockRejectedValue(new Error('RCS unreachable'));
+
   const useCase = new ReceiveTaskStatusWebhookUseCase(
     webhookLogsRepository as never,
-    { getTaskOrderStatus: jest.fn() } as never,
+    { getTaskOrderStatus } as never,
     { publish, publishWarehouseNotice } as never,
     rcsStockStatusService as never,
     warehouseLocationsRepository as never,
@@ -115,11 +138,20 @@ function build(options: {
     publish,
     publishWarehouseNotice,
     webhookLogsRepository,
+    getTaskOrderStatus,
   };
 }
 
-function payload(status: string) {
-  return { orderId: ORDER_ID, deviceCode: 'AMR0001', status };
+function payload(status: string, subTaskSeq?: string) {
+  // subTaskSeq is the only handle on WHERE a step happened -- the payload
+  // carries no location, so a test that cares about the node has to send
+  // one and give build() a `progress` map to resolve it against.
+  return {
+    orderId: ORDER_ID,
+    deviceCode: 'AMR0001',
+    status,
+    ...(subTaskSeq ? { subTaskSeq } : {}),
+  };
 }
 
 // The status an order reports once it has parked at a transit stop and is
@@ -130,22 +162,35 @@ const PLACED = '23';
 const PLACING = '22';
 
 describe('ReceiveTaskStatusWebhookUseCase — the drop node', () => {
-  // RCS has no value that means "finished goods": 0 is empty and 2 is
-  // "empty rack ready to collect", which would hand the goods to the next
-  // AMR sent for an empty rack. So RCS is left out of it entirely.
-  it('does not touch RCS at all', async () => {
+  // RCS has no value meaning "finished goods", but it does have one
+  // meaning "no empty rack to collect here", and that is true of a node
+  // holding them. Leaving the old reading alone was what let a node sit
+  // at 2 while finished goods stood on it — an open invitation for the
+  // next AMR sent to fetch an empty rack.
+  it('tells RCS the node has no empty rack to offer', async () => {
     const { useCase, updateStockStatus } = build({
       taskPath: `${PT2A},${WRL12}`,
+      progress: { 2: WRL12 },
     });
-    await useCase.execute(payload(PLACED));
+    await useCase.execute(payload(PLACED, '2'));
+    expect(updateStockStatus).toHaveBeenCalledWith(WRL12, '0');
+  });
+
+  it('says nothing to RCS about a node it did not record', async () => {
+    const { useCase, updateStockStatus } = build({
+      taskPath: `${WRL12},${PT2A}`,
+      progress: { 2: PT2A },
+    });
+    await useCase.execute(payload(PLACED, '2'));
     expect(updateStockStatus).not.toHaveBeenCalled();
   });
 
   it('records the finished goods on our own row instead', async () => {
     const { useCase, updateLocation } = build({
       taskPath: `${PT2A},${WRL12}`,
+      progress: { 2: WRL12 },
     });
-    await useCase.execute(payload(PLACED));
+    await useCase.execute(payload(PLACED, '2'));
     expect(updateLocation).toHaveBeenCalledWith('loc-1', {
       binContent: 'FINISH_GOOD',
       // A rack is standing here again, so any "just emptied" stamp is over.
@@ -156,8 +201,9 @@ describe('ReceiveTaskStatusWebhookUseCase — the drop node', () => {
   it('announces the arrival to the warehouse', async () => {
     const { useCase, publishWarehouseNotice } = build({
       taskPath: `${PT2A},${WRL12}`,
+      progress: { 2: WRL12 },
     });
-    await useCase.execute(payload(PLACED));
+    await useCase.execute(payload(PLACED, '2'));
     expect(publishWarehouseNotice).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'drop-done', nodeCode: WRL12 }),
     );
@@ -168,8 +214,40 @@ describe('ReceiveTaskStatusWebhookUseCase — the drop node', () => {
     // no longer makes for any drop and so could never catch a regression.
     const { useCase, updateLocation, publishWarehouseNotice } = build({
       taskPath: `${WRL12},${PT2A}`,
+      progress: { 2: PT2A },
     });
-    await useCase.execute(payload(PLACED));
+    await useCase.execute(payload(PLACED, '2'));
+    expect(updateLocation).not.toHaveBeenCalled();
+    expect(publishWarehouseNotice).not.toHaveBeenCalled();
+  });
+
+  // The bug: a route with a stop in the middle reports Placed there too,
+  // and every one of those was recorded against the LAST leg — lighting
+  // up the destination while the AMR was still driving to it, and leaving
+  // the node actually holding the rack unchanged.
+  it('records the node the rack was actually put down on, not the last leg', async () => {
+    const { useCase, updateLocation, publishWarehouseNotice } = build({
+      // WRL12 is mid-route here; the route ends somewhere else entirely.
+      taskPath: `${PT2A},${WRL12},${WRL13}`,
+      progress: { 2: WRL12 },
+    });
+    await useCase.execute(payload(PLACED, '2'));
+    expect(updateLocation).toHaveBeenCalledWith('loc-1', {
+      binContent: 'FINISH_GOOD',
+      pickedEmptyAt: null,
+    });
+    expect(publishWarehouseNotice).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'drop-done', nodeCode: WRL12 }),
+    );
+  });
+
+  it('records nothing when RCS cannot say where the rack went', async () => {
+    // Guessing the last leg here is exactly what announced an arrival that
+    // had not happened. The COMPLETED pass settles it instead.
+    const { useCase, updateLocation, publishWarehouseNotice } = build({
+      taskPath: `${PT2A},${WRL13},${WRL12}`,
+    });
+    await useCase.execute(payload(PLACED, '2'));
     expect(updateLocation).not.toHaveBeenCalled();
     expect(publishWarehouseNotice).not.toHaveBeenCalled();
   });
@@ -306,7 +384,12 @@ describe('ReceiveTaskStatusWebhookUseCase — handing the node back to RCS', () 
       stamped: true,
     });
     await useCase.execute(payload(COMPLETED));
-    expect(updateLocation).not.toHaveBeenCalled();
+    // Asserted on the clear-stamp write specifically, not on "no write at
+    // all": this route ends at WRL12, so completing it also records the
+    // finished goods there, which is a different write with its own test.
+    expect(updateLocation).not.toHaveBeenCalledWith('loc-1', {
+      pickedEmptyAt: null,
+    });
   });
 });
 
@@ -397,5 +480,43 @@ describe('ReceiveTaskStatusWebhookUseCase — the transit stop', () => {
     expect(
       webhookLogsRepository.markTrolleyActivityTransitArrivedByTaskId,
     ).not.toHaveBeenCalled();
+  });
+});
+
+describe('ReceiveTaskStatusWebhookUseCase -- settling up when the task completes', () => {
+  it('records the final node when the Placed event never resolved', async () => {
+    const { useCase, updateLocation, publishWarehouseNotice } = build({
+      taskPath: `${PT2A},${WRL12}`,
+    });
+    await useCase.execute(payload(COMPLETED));
+    expect(updateLocation).toHaveBeenCalledWith('loc-1', {
+      binContent: 'FINISH_GOOD',
+      pickedEmptyAt: null,
+    });
+    expect(publishWarehouseNotice).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'drop-done', nodeCode: WRL12 }),
+    );
+  });
+
+  // The normal path: Placed landed minutes ago and did the work. The
+  // reconciliation must not tell the floor about the same rack twice.
+  it('stays quiet when the node already carries the flag', async () => {
+    const { useCase, updateLocation, publishWarehouseNotice } = build({
+      taskPath: `${PT2A},${WRL12}`,
+      alreadyFinishGood: true,
+    });
+    await useCase.execute(payload(COMPLETED));
+    expect(updateLocation).not.toHaveBeenCalled();
+    expect(publishWarehouseNotice).not.toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'drop-done' }),
+    );
+  });
+
+  it('leaves a route that ends at a production point alone', async () => {
+    const { useCase, updateLocation } = build({
+      taskPath: `${WRL12},${PT2A}`,
+    });
+    await useCase.execute(payload(COMPLETED));
+    expect(updateLocation).not.toHaveBeenCalled();
   });
 });

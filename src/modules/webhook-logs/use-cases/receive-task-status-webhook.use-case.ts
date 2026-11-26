@@ -143,7 +143,135 @@ export class ReceiveTaskStatusWebhookUseCase {
    * What is standing there is recorded on our own row instead, and the
    * drop guard reads that row.
    */
-  private async fillDropNode(orderId: string): Promise<void> {
+  /**
+   * Which node of the route a given step actually happened at.
+   *
+   * The webhook itself carries no location at all — only orderId, status,
+   * deviceCode and subTaskSeq — so the step number has to be turned into
+   * a node by asking RCS for the order's own progress, which reports
+   * qrContent per subTaskSeq.
+   *
+   * Returns null when RCS cannot say, which every caller must treat as "I
+   * do not know where this happened" rather than guessing a node.
+   */
+  private async resolveNodeAtStep(
+    orderId: string,
+    subTaskSeq: string | undefined,
+  ): Promise<string | null> {
+    if (!subTaskSeq) return null;
+    const step = Number(subTaskSeq);
+    if (!Number.isFinite(step)) return null;
+
+    try {
+      const progress = await this.taskOrderService.getTaskOrderStatus(orderId);
+      return progress.find((row) => row.subTaskSeq === step)?.qrContent ?? null;
+    } catch {
+      // RCS unreachable or answering something unexpected. The callers
+      // fall back to doing nothing now and reconciling on COMPLETED.
+      return null;
+    }
+  }
+
+  /**
+   * Records finished goods on the node an AMR has just put a rack down on.
+   *
+   * The node comes from the step RCS reported, NOT from the last leg of
+   * the route. Taking the last leg was the bug behind "Finish Good Ready
+   * appears while the AMR is still driving": a route with more than two
+   * legs reports Placed at its intermediate stops too, and every one of
+   * those was being recorded against the final node — which both lit up
+   * the destination early and left the node actually holding the rack
+   * unchanged.
+   *
+   * Does nothing when the node is not a tracked Warehouse Location: a
+   * placement at a production point is not stock anyone checks.
+   */
+  private async markFinishGoodAt(
+    orderId: string,
+    code: string,
+    context: { requester: string | null; robotName: string | null },
+  ): Promise<void> {
+    const location =
+      await this.warehouseLocationsRepository.findActiveByLocationCode(code);
+    if (!location) return;
+
+    // Already recorded, so this is a repeat delivery of the same event or
+    // the COMPLETED reconciliation finding nothing left to do. Returning
+    // here is what stops the floor being notified twice for one rack.
+    if (location.binContent === WarehouseBinContent.FINISH_GOOD) return;
+
+    await this.warehouseLocationsRepository.update(location.id, {
+      binContent: WarehouseBinContent.FINISH_GOOD,
+      // A rack is standing here again, so the "just emptied" stamp is over
+      // whether or not the task that set it has finished.
+      pickedEmptyAt: null,
+    });
+
+    // RCS is told 0, not left alone.
+    //
+    // It has no value meaning "finished goods" — 2 means "an empty rack
+    // is standing here, come and collect it", which is the one thing that
+    // must not be said about a node holding finished goods, and leaving
+    // the old reading in place says exactly that whenever the node was 2
+    // before. 0 is the honest answer in RCS's own vocabulary: there is no
+    // empty rack to be had here. Which of the two zero states this is --
+    // finished goods or genuinely bare — is what our own binContent flag
+    // above is for.
+    //
+    // Fire-and-forget: updateStockStatus swallows its own errors, and a
+    // webhook that fails here would be retried by RCS for a correction
+    // that is already recorded on our side.
+    void this.rcsStockStatusService.updateStockStatus(code, NODE_STATUS_EMPTY);
+
+    this.realtime.publish('stock');
+
+    this.realtime.publishWarehouseNotice({
+      kind: 'drop-done',
+      requester: context.requester,
+      nodeCode: code,
+      robotName: context.robotName,
+      orderId,
+    });
+  }
+
+  private async fillDropNode(
+    orderId: string,
+    subTaskSeq: string | undefined,
+  ): Promise<void> {
+    const context =
+      await this.webhookLogsRepository.findCustomTaskRunNoticeContext(orderId);
+    if (!context) return;
+
+    const placed = await this.resolveNodeAtStep(orderId, subTaskSeq);
+    // Deliberately no fallback to the last leg. Guessing is what announced
+    // an arrival that had not happened; if RCS cannot say where the rack
+    // went, the COMPLETED pass below settles it once the trip is really
+    // over.
+    if (!placed) {
+      this.logger.warn(
+        `Custom task ${orderId} reported Placed at step ${subTaskSeq ?? '?'}, but RCS did not say which node — waiting for the task to complete before recording it`,
+      );
+      return;
+    }
+
+    await this.markFinishGoodAt(orderId, placed, context);
+  }
+
+  /**
+   * Last word on where the load ended up, run when the task completes.
+   *
+   * Two things make this necessary. A Placed event can be missed entirely
+   * (RCS retries, a backend restart, a dropped delivery), and one can
+   * arrive without RCS being able to resolve its step. Either way the
+   * floor would be left looking at a node that never changed. By the time
+   * the order is COMPLETED the final leg is where the load is, so it is
+   * safe to record it without asking anyone.
+   *
+   * markFinishGoodAt returns early when the node already carries the flag,
+   * so the normal path — Placed resolved correctly minutes ago — costs
+   * one read and notifies nobody a second time.
+   */
+  private async fillFinalDropNode(orderId: string): Promise<void> {
     const context =
       await this.webhookLogsRepository.findCustomTaskRunNoticeContext(orderId);
     if (!context) return;
@@ -152,35 +280,31 @@ export class ReceiveTaskStatusWebhookUseCase {
     const drop = route[route.length - 1];
     if (!drop) return;
 
-    const location =
-      await this.warehouseLocationsRepository.findActiveByLocationCode(drop);
-    if (!location) return;
-
-    await this.warehouseLocationsRepository.update(location.id, {
-      binContent: WarehouseBinContent.FINISH_GOOD,
-      // A rack is standing here again, so the "just emptied" stamp is over
-      // whether or not the task that set it has finished.
-      pickedEmptyAt: null,
-    });
-    this.realtime.publish('stock');
-
-    this.realtime.publishWarehouseNotice({
-      kind: 'drop-done',
-      requester: context.requester,
-      nodeCode: drop,
-      robotName: context.robotName,
-      orderId,
-    });
+    await this.markFinishGoodAt(orderId, drop, context);
   }
 
-  private async clearPickupNode(orderId: string): Promise<void> {
+  private async clearPickupNode(
+    orderId: string,
+    subTaskSeq: string | undefined,
+  ): Promise<void> {
     const taskPath =
       await this.webhookLogsRepository.findCustomTaskRunTaskPathByOrderId(
         orderId,
       );
     if (!taskPath) return;
 
-    const pickup = taskPath.split(',')[0]?.trim();
+    // The step RCS reported, when it can tell us. A route with more than
+    // two legs can lift a rack somewhere other than its first node, and
+    // clearing the first node for all of them left the node actually
+    // emptied still reading as occupied.
+    //
+    // Unlike the drop side this one does fall back to the first leg: the
+    // overwhelming majority of Picked events are the collection at the
+    // start of the route, and clearing a node whose rack has gone is the
+    // safe direction to be wrong in — it frees a slot rather than
+    // announcing an arrival that has not happened.
+    const resolved = await this.resolveNodeAtStep(orderId, subTaskSeq);
+    const pickup = resolved ?? taskPath.split(',')[0]?.trim();
     if (!pickup) return;
     await this.recordRackLifted(pickup);
   }
@@ -277,6 +401,9 @@ export class ReceiveTaskStatusWebhookUseCase {
       const orderId = this.readString(body, ['orderId', 'ordeId']);
       const deviceCode = this.readString(body, ['deviceCode']);
       const rawStatus = this.readString(body, ['status']);
+      // No location in the payload at all — this step number is the only
+      // handle on WHERE anything happened. See resolveNodeAtStep.
+      const subTaskSeq = this.readString(body, ['subTaskSeq']);
 
       if (orderId && rawStatus) {
         const status = normalizeStatus(rawStatus);
@@ -315,10 +442,16 @@ export class ReceiveTaskStatusWebhookUseCase {
             if (matchedCustomTask) {
               await this.notifyWarehouseRunning(orderId);
               if (rawStatus === RCS_PICKED_CODE) {
-                await this.clearPickupNode(orderId);
+                await this.clearPickupNode(orderId, subTaskSeq);
               }
               if (rawStatus === RCS_PLACED_CODE) {
-                await this.fillDropNode(orderId);
+                await this.fillDropNode(orderId, subTaskSeq);
+              }
+              // The trip is over, so wherever the route ends is where the
+              // load is. Catches a Placed that never arrived or could not
+              // be resolved; a no-op when it already was.
+              if (status === TaskStatus.COMPLETED) {
+                await this.fillFinalDropNode(orderId);
               }
               // Terminal either way: RCS has let go of the node, so our
               // override of its reading has to let go with it.

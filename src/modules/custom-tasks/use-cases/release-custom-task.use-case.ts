@@ -10,7 +10,11 @@ import { TaskOrderService } from '../../tasks/services/task-order.service';
 import { generateOrderId } from '../../tasks/utils/generate-order-id';
 import { FACTORY_MAPS_REPOSITORY } from '../../factory-maps/repositories/factory-map-repository.interface';
 import type { IFactoryMapsRepository } from '../../factory-maps/repositories/factory-map-repository.interface';
-import { RcsStockStatusService } from '../../rcs-stock-status/rcs-stock-status.service';
+import {
+  NODE_STATUS_EMPTY,
+  NODE_STATUS_FULL,
+  RcsStockStatusService,
+} from '../../rcs-stock-status/rcs-stock-status.service';
 import { WAREHOUSE_LOCATIONS_REPOSITORY } from '../../warehouse-locations/repositories/warehouse-location-repository.interface';
 import type { IWarehouseLocationsRepository } from '../../warehouse-locations/repositories/warehouse-location-repository.interface';
 import { CUSTOM_TASK_RUNS_REPOSITORY } from '../repositories/custom-task-run-repository.interface';
@@ -74,13 +78,59 @@ export class ReleaseCustomTaskUseCase {
       preview.route,
     );
 
+    // What this task will consume, and what each end has to read before it
+    // can: a rack at the pickup, a free slot at the drop.
+    const pickup = preview.route[0];
+    const drop = preview.route[preview.route.length - 1];
+    const needsByCode = new Map<string, string>();
+    if (pickup) needsByCode.set(pickup, NODE_STATUS_FULL);
+    if (drop && drop !== pickup) needsByCode.set(drop, NODE_STATUS_EMPTY);
+
+    // Queue behind anything that asked first.
+    //
+    // Bins being ready right now is not enough to go: a task parked on one
+    // of these nodes has been waiting since before this one was sent, and
+    // dispatching over it would hand the rack it has been waiting for to
+    // whoever happened to scan last. findWaitingForBin returns oldest
+    // first, so the first match is the earliest claim on the node.
+    //
+    // Matched on the same node AND the same required reading. A task
+    // waiting to collect from a node is not competing with one waiting to
+    // drop onto it — those two need opposite things, and parking one
+    // behind the other would make each wait for the condition the other is
+    // trying to clear.
+    const aheadInQueue = routeBins.ready
+      ? (await this.customTaskRunsRepository.findWaitingForBin()).find(
+          (run) =>
+            run.waitingForCode != null &&
+            run.waitingForStatus != null &&
+            needsByCode.get(run.waitingForCode) === run.waitingForStatus,
+        )
+      : undefined;
+
+    const hold = routeBins.ready
+      ? aheadInQueue
+        ? {
+            code: aheadInQueue.waitingForCode as string,
+            needStatus: aheadInQueue.waitingForStatus as string,
+            role: (aheadInQueue.waitingForStatus === NODE_STATUS_FULL
+              ? 'pickup'
+              : 'drop') as 'pickup' | 'drop',
+          }
+        : null
+      : {
+          code: routeBins.code,
+          needStatus: routeBins.needStatus,
+          role: routeBins.role,
+        };
+
     // The code prefixes the usual %Y%m%d%H%M%S order id, so an order coming
     // back from RCS (or a webhook) says at a glance which Control Task it
     // came from, and two Control Tasks released in the same second cannot
     // collide on the same id.
     const orderId = `${preview.code}${generateOrderId()}`;
 
-    if (!routeBins.ready) {
+    if (hold) {
       // Held, not sent. The row is written first and must succeed: unlike a
       // dispatched task, nothing exists anywhere else to fall back on — if
       // this row is lost the task simply never happens, and the operator
@@ -93,8 +143,8 @@ export class ReleaseCustomTaskUseCase {
         taskPath: preview.taskPath,
         modelProcessCode: preview.modelProcessCode,
         operatorId,
-        waitingForCode: routeBins.code,
-        waitingForStatus: routeBins.needStatus,
+        waitingForCode: hold.code,
+        waitingForStatus: hold.needStatus,
         fromSystem: preview.fromSystem,
         priority: preview.priority,
       });
@@ -105,9 +155,9 @@ export class ReleaseCustomTaskUseCase {
       // task sits parked and the only person who knows is the operator who
       // sent it — who cannot fix the bin from where they are.
       this.realtime.publishWarehouseNotice({
-        kind: routeBins.role === 'drop' ? 'drop-held' : 'pickup-held',
+        kind: hold.role === 'drop' ? 'drop-held' : 'pickup-held',
         requester: preview.groupName,
-        nodeCode: routeBins.code,
+        nodeCode: hold.code,
         robotName: null,
         orderId,
       });
@@ -118,10 +168,10 @@ export class ReleaseCustomTaskUseCase {
         runId: run.id,
         releasedAt: null,
         queued: true,
-        waitingForCode: routeBins.code,
+        waitingForCode: hold.code,
         // The scan page words its notice differently depending on which
         // end is blocking — "rack not ready" reads wrong for a full drop.
-        waitingFor: routeBins.role,
+        waitingFor: hold.role,
       };
     }
 

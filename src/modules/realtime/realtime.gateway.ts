@@ -96,6 +96,14 @@ export interface RobotPosition {
   payload: string | null;
 }
 
+// How much recent warehouse history a freshly connected client is told
+// about. Twenty notices and half an hour: enough to cover a reload, a
+// dropped socket, or someone walking up to the terminal a few minutes
+// after the AMR arrived — short enough that nobody is shown a rack that
+// was dealt with before their shift.
+const NOTICE_REPLAY_LIMIT = 20;
+const NOTICE_REPLAY_MAX_AGE_MS = 30 * 60 * 1000;
+
 /**
  * Pushes "this changed" signals to the browser so the UI can stop polling.
  *
@@ -113,6 +121,22 @@ export interface RobotPosition {
 })
 export class RealtimeGateway implements OnGatewayConnection {
   private readonly logger = new Logger(RealtimeGateway.name);
+
+  /**
+   * The last few warehouse notices, replayed to each client as it joins.
+   *
+   * A notice is a one-shot broadcast: anyone not connected at that exact
+   * moment never learns about it. That is why a rack sometimes arrived
+   * with nothing on screen to say so — the page had been reloaded, the
+   * socket had dropped and reconnected, or Checking Area simply was not
+   * open yet. The client already ignores a notice it has seen (keyed on
+   * orderId and kind), so replaying costs nothing when it is not needed.
+   *
+   * In memory, so it does not survive a backend restart. Making it do so
+   * means a table and a migration, which is worth doing only if losing
+   * them across a deploy turns out to matter.
+   */
+  private recentNotices: WarehouseNotice[] = [];
 
   @WebSocketServer()
   private server!: Server;
@@ -159,6 +183,7 @@ export class RealtimeGateway implements OnGatewayConnection {
       // go to whoever can act on them — the people with Checking Area.
       if (payload?.permissions?.includes('checking-area.read')) {
         void client.join(WAREHOUSE_ROOM);
+        this.replayWarehouseNotices(client);
       }
 
       // PLC readings describe the machines themselves, so they are gated on
@@ -183,8 +208,32 @@ export class RealtimeGateway implements OnGatewayConnection {
   }
 
   broadcastWarehouseNotice(notice: WarehouseNotice): void {
+    // Remembered even when the server is not up yet: the point of the
+    // buffer is the clients that were not listening, and "nobody is
+    // listening" is exactly that case.
+    this.recentNotices = [...this.recentNotices, notice].slice(
+      -NOTICE_REPLAY_LIMIT,
+    );
     if (!this.server) return;
     this.server.to(WAREHOUSE_ROOM).emit(WAREHOUSE_NOTICE_EVENT, notice);
+  }
+
+  /**
+   * Sends one client the notices it missed.
+   *
+   * Oldest first, because the page prepends each one it receives — in the
+   * other order the list would come out upside down.
+   */
+  private replayWarehouseNotices(client: Socket): void {
+    const cutoff = Date.now() - NOTICE_REPLAY_MAX_AGE_MS;
+    // Pruned here rather than on a timer: this is the only moment the
+    // contents matter, and the list is twenty entries long at most.
+    this.recentNotices = this.recentNotices.filter(
+      (notice) => new Date(notice.at).getTime() >= cutoff,
+    );
+    for (const notice of this.recentNotices) {
+      client.emit(WAREHOUSE_NOTICE_EVENT, notice);
+    }
   }
 
   broadcastPlcSnapshot(snapshot: PlcDeviceSnapshot): void {
