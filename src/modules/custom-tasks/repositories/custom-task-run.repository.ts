@@ -58,15 +58,19 @@ export class CustomTaskRunRepository implements ICustomTaskRunsRepository {
     });
   }
 
-  async findActiveDispatchedTaskPaths(): Promise<string[]> {
+  async findActiveDispatchedTaskPaths(since: Date): Promise<string[]> {
     const runs = await this.prisma.customTaskRun.findMany({
       where: {
         status: { in: [TaskStatus.PENDING, TaskStatus.IN_PROGRESS] },
         cancelledAt: null,
         // Dispatched only. A run still holding a wait stamp was never sent
-        // to RCS, so no AMR is driving towards its drop and it cannot be
-        // holding that slot against anyone.
+        // to RCS, so no AMR is driving anywhere for it and it cannot be
+        // holding a node against anyone.
         waitingForBinAt: null,
+        // Old enough to be stuck rather than running. See the interface:
+        // a claim that never expires turns one lost webhook into a node
+        // nobody can ever use again.
+        createdAt: { gte: since },
       },
       select: { taskPath: true },
     });

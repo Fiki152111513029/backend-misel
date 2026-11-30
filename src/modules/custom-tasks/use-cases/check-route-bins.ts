@@ -23,12 +23,17 @@ import type { ICustomTaskRunsRepository } from '../repositories/custom-task-run-
  * free. Nothing stands in for that reading, not even our own record of an
  * AMR having just lifted the rack off it.
  *
- * A free slot is also only free once. A task already on the floor has
- * claimed the node it is driving towards, so a second task sent to the
- * same one waits its turn even while that node still reads 0 — without
- * that, three lines all dropping finished goods at one shared warehouse
- * point would all go at once and two of them would arrive at a slot that
- * was taken minutes earlier.
+ * A node is also only good once. A task already on the floor has claimed
+ * both ends of its route: the rack it is going to collect and the slot it
+ * is going to fill. A second task sent to either waits its turn, even
+ * while the node still reads as though it were free — without that, two
+ * tasks queued on one rack both go the moment it arrives and the second
+ * finds nothing there, and three lines dropping finished goods at one
+ * shared point all go at once.
+ *
+ * Claims expire. A run whose terminal webhook never lands sits at
+ * IN_PROGRESS for good, and a claim that outlived it would take the node
+ * off the floor permanently.
  *
  * Only checked when that end is a Warehouse Location. Legs in the middle
  * are pass-through points the robot drives over, and Production Locations
@@ -98,6 +103,19 @@ export interface RouteBinContext {
    * over again.
    */
   claimedDropCodes: Set<string>;
+  /**
+   * Pickup nodes an already-dispatched task is on its way to collect from.
+   *
+   * One rack, one taker. The node still reports 2 until the AMR actually
+   * lifts it — a window of minutes — and every task released or
+   * unparked in that window would otherwise be told the rack is there and
+   * sent for it too.
+   *
+   * recentlyEmptiedCodes covers the other half of the same story: this
+   * one is from dispatch until the lift, that one from the lift until the
+   * task ends.
+   */
+  claimedPickupCodes: Set<string>;
 }
 
 /**
@@ -128,6 +146,7 @@ export function evaluateRouteBins(
     finishGoodCodes,
     recentlyEmptiedCodes,
     claimedDropCodes,
+    claimedPickupCodes,
   }: RouteBinContext,
   { requireKnown = false }: EvaluateOptions = {},
 ): RouteBinVerdict {
@@ -141,6 +160,9 @@ export function evaluateRouteBins(
   if (warehouseCodes.has(pickup)) {
     const status = byCode.get(pickup);
     const blocked =
+      // Already promised to a task on its way to collect it. The rack is
+      // standing there and RCS says so, but it is spoken for.
+      claimedPickupCodes.has(pickup) ||
       // An AMR has just taken the rack away, so there is nothing to collect
       // whatever RCS still has recorded.
       recentlyEmptiedCodes.has(pickup) ||
@@ -199,26 +221,44 @@ interface BinDeps {
 }
 
 /**
- * The last leg of every Custom Task already on the floor — the slots
- * those tasks are going to fill.
+ * How long a dispatched task holds its nodes.
  *
- * Only Custom Tasks. A Trolley Task delivering to a warehouse node also
- * takes the slot, but it books its destination through its own
- * bookkeeping, and reading its route here would double-count it.
+ * Generous: it only has to cover driving across the floor, and the claim
+ * is released the moment the task reaches a terminal status anyway. The
+ * bound exists for the task that never reports one — past this, the node
+ * goes back into circulation rather than being lost for good.
  */
-async function loadClaimedDropCodes(deps: BinDeps): Promise<Set<string>> {
+const CLAIM_TTL_MS = 30 * 60_000;
+
+/**
+ * Both ends of every Custom Task already on the floor: the racks they are
+ * going to collect, and the slots they are going to fill.
+ *
+ * Only Custom Tasks. A Trolley Task uses warehouse nodes too, but it
+ * books its destination through its own bookkeeping, and reading its
+ * route here would double-count it.
+ */
+async function loadClaimedCodes(deps: BinDeps): Promise<{
+  pickup: Set<string>;
+  drop: Set<string>;
+}> {
   const taskPaths =
-    await deps.customTaskRunsRepository.findActiveDispatchedTaskPaths();
-  const codes = new Set<string>();
+    await deps.customTaskRunsRepository.findActiveDispatchedTaskPaths(
+      new Date(Date.now() - CLAIM_TTL_MS),
+    );
+  const pickup = new Set<string>();
+  const drop = new Set<string>();
   for (const taskPath of taskPaths) {
     const legs = taskPath.split(',').map((leg) => leg.trim());
-    const pickup = legs[0];
-    const drop = legs[legs.length - 1];
+    const first = legs[0];
+    const last = legs[legs.length - 1];
+    if (first) pickup.add(first);
     // A round trip ends where it began: it gives the slot back rather
-    // than consuming one, so it claims nothing.
-    if (drop && drop !== pickup) codes.add(drop);
+    // than consuming one, so it claims nothing at the drop end. Its
+    // pickup claim above still stands.
+    if (last && last !== first) drop.add(last);
   }
-  return codes;
+  return { pickup, drop };
 }
 
 /** Active Warehouse Location codes and what they hold — no RCS involved. */
@@ -279,15 +319,16 @@ export async function loadRouteBinContext(
 ): Promise<RouteBinContext> {
   const { warehouseCodes, finishGoodCodes, recentlyEmptiedCodes } =
     await loadWarehouseCodes(deps);
-  const [byCode, claimedDropCodes] = await Promise.all([
+  const [byCode, claimed] = await Promise.all([
     loadStockStatus(deps),
-    loadClaimedDropCodes(deps),
+    loadClaimedCodes(deps),
   ]);
   return {
     warehouseCodes,
     finishGoodCodes,
     recentlyEmptiedCodes,
-    claimedDropCodes,
+    claimedDropCodes: claimed.drop,
+    claimedPickupCodes: claimed.pickup,
     byCode,
   };
 }
@@ -309,16 +350,17 @@ export async function checkRouteBins(
     return { ready: true };
   }
 
-  const [byCode, claimedDropCodes] = await Promise.all([
+  const [byCode, claimed] = await Promise.all([
     loadStockStatus(deps),
-    loadClaimedDropCodes(deps),
+    loadClaimedCodes(deps),
   ]);
 
   return evaluateRouteBins(route, {
     warehouseCodes,
     finishGoodCodes,
     recentlyEmptiedCodes,
-    claimedDropCodes,
+    claimedDropCodes: claimed.drop,
+    claimedPickupCodes: claimed.pickup,
     byCode,
   });
 }

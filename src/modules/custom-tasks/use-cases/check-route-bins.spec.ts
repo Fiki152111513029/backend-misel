@@ -77,10 +77,11 @@ function deps(
     getStockStatusByCode,
   } as unknown as RcsStockStatusService;
 
+  const findActiveDispatchedTaskPaths = jest
+    .fn()
+    .mockResolvedValue(dispatchedPaths);
   const customTaskRunsRepository = {
-    findActiveDispatchedTaskPaths: jest
-      .fn()
-      .mockResolvedValue(dispatchedPaths),
+    findActiveDispatchedTaskPaths,
   } as unknown as ICustomTaskRunsRepository;
 
   return {
@@ -89,6 +90,7 @@ function deps(
     rcsStockStatusService,
     customTaskRunsRepository,
     getStockStatusByCode,
+    findActiveDispatchedTaskPaths,
   };
 }
 
@@ -334,6 +336,74 @@ describe('checkRouteBins', () => {
           [WRL13, PT2A],
         ),
       ).resolves.toEqual(READY);
+    });
+  });
+
+  // Two tasks queued on one rack. The moment it arrives, the node reads 2
+  // for both of them — the first AMR has not lifted anything yet — so
+  // without a claim both are released and the second finds nothing there.
+  describe('a rack already promised to a task on the floor', () => {
+    it('holds a second task sent to collect the same rack', async () => {
+      await expect(
+        checkRouteBins(
+          deps({ [WRL12]: FULL }, [], [], [`${WRL12},${PT2A}`]),
+          [WRL12, PT2A],
+        ),
+      ).resolves.toEqual(needFull(WRL12));
+    });
+
+    it('lets the first one through when nothing has claimed it', async () => {
+      await expect(
+        checkRouteBins(deps({ [WRL12]: FULL }, [], [], []), [WRL12, PT2A]),
+      ).resolves.toEqual(READY);
+    });
+
+    it('does not claim a rack for a task collecting somewhere else', async () => {
+      await expect(
+        checkRouteBins(
+          deps({ [WRL12]: FULL }, [], [], [`${WRL13},${PT2A}`]),
+          [WRL12, PT2A],
+        ),
+      ).resolves.toEqual(READY);
+    });
+
+    // A round trip gives its slot back, so it claims no drop — but it
+    // still collects, so the rack is taken.
+    it('claims the rack of a round trip even though it claims no slot', async () => {
+      await expect(
+        checkRouteBins(
+          deps({ [WRL12]: FULL }, [], [], [`${WRL12},${PT2A},${WRL12}`]),
+          [WRL12, PT2A],
+        ),
+      ).resolves.toEqual(needFull(WRL12));
+    });
+
+    // A node merely driven through is neither collected from nor filled.
+    it('claims only the ends of the route', async () => {
+      await expect(
+        checkRouteBins(
+          deps({ [WRL12]: FULL }, [], [], [`${PT2A},${WRL12},${PT2A}`]),
+          [WRL12, PT2A],
+        ),
+      ).resolves.toEqual(READY);
+    });
+  });
+
+  // A run whose terminal webhook never lands stays IN_PROGRESS for good.
+  // Without a bound its claim would take that node off the floor
+  // permanently, and a queued task would wait forever on a condition that
+  // already reads satisfied.
+  describe('how long a claim lasts', () => {
+    it('only counts tasks started within the last half hour', async () => {
+      const d = deps({ [WRL12]: FULL });
+      const before = Date.now();
+      await checkRouteBins(d, [WRL12, PT2A]);
+
+      expect(d.findActiveDispatchedTaskPaths).toHaveBeenCalledTimes(1);
+      const since = d.findActiveDispatchedTaskPaths.mock.calls[0][0] as Date;
+      const age = before - since.getTime();
+      expect(age).toBeGreaterThanOrEqual(29 * 60_000);
+      expect(age).toBeLessThanOrEqual(31 * 60_000);
     });
   });
 

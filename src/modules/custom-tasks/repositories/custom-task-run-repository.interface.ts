@@ -77,18 +77,23 @@ export interface ICustomTaskRunsRepository {
    */
   findWaitingForBin(): Promise<CustomTaskRun[]>;
   /**
-   * The taskPaths of runs already on the floor — accepted by RCS and not
-   * yet finished or cancelled.
+   * The taskPaths of runs already on the floor — accepted by RCS, not yet
+   * finished or cancelled, and started since `since`.
    *
-   * Read for their LAST leg, which is the slot each one is going to fill.
-   * A slot an AMR is already carrying a rack towards is spoken for, even
-   * though it is still standing empty, and a second task sent to the same
-   * one would arrive with nowhere to put its load.
+   * Read for both ends. The FIRST leg is the rack a task is on its way to
+   * collect, the LAST is the slot it is going to fill; each is spoken for
+   * from the moment the task is sent, even though the node still reads as
+   * though it were free.
    *
    * Held runs are excluded: nothing was sent for them, so they have no
    * claim on anything yet.
+   *
+   * `since` bounds how long a claim can last. A run whose terminal webhook
+   * never arrives sits at IN_PROGRESS for good, and without the bound its
+   * claim would take that node off the floor permanently — a queued task
+   * would wait on a condition that reads satisfied and never be released.
    */
-  findActiveDispatchedTaskPaths(): Promise<string[]>;
+  findActiveDispatchedTaskPaths(since: Date): Promise<string[]>;
   /**
    * Moves a parked run onto a different condition — used when the end that
    * blocks it changes while it waits (its pickup fills, but the drop has
