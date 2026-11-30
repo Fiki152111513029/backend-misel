@@ -25,6 +25,8 @@ function build(
      * when it wants the same reading on the same node.
      */
     waitingAhead?: { waitingForCode: string; waitingForStatus: string }[];
+    /** taskPaths already on the floor; their last leg is a claimed slot. */
+    dispatchedPaths?: string[];
   } = {},
 ) {
   const controlTask = {
@@ -63,6 +65,10 @@ function build(
     findWaitingForBin: jest
       .fn()
       .mockResolvedValue(overrides.waitingAhead ?? []),
+    // Nothing on the floor by default, so no drop slot is spoken for.
+    findActiveDispatchedTaskPaths: jest
+      .fn()
+      .mockResolvedValue(overrides.dispatchedPaths ?? []),
   };
 
   // By default no warehouse leg on the route, so the bin check

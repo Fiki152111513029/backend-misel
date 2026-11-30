@@ -5,6 +5,7 @@ import {
 import type { RcsStockStatusService } from '../../rcs-stock-status/rcs-stock-status.service';
 import type { IFactoryMapsRepository } from '../../factory-maps/repositories/factory-map-repository.interface';
 import type { IWarehouseLocationsRepository } from '../../warehouse-locations/repositories/warehouse-location-repository.interface';
+import type { ICustomTaskRunsRepository } from '../repositories/custom-task-run-repository.interface';
 
 /**
  * Whether both ends of a Custom Task's route are ready for it to run.
@@ -21,6 +22,13 @@ import type { IWarehouseLocationsRepository } from '../../warehouse-locations/re
  * anything else because it is not the one status that means the slot is
  * free. Nothing stands in for that reading, not even our own record of an
  * AMR having just lifted the rack off it.
+ *
+ * A free slot is also only free once. A task already on the floor has
+ * claimed the node it is driving towards, so a second task sent to the
+ * same one waits its turn even while that node still reads 0 — without
+ * that, three lines all dropping finished goods at one shared warehouse
+ * point would all go at once and two of them would arrive at a slot that
+ * was taken minutes earlier.
  *
  * Only checked when that end is a Warehouse Location. Legs in the middle
  * are pass-through points the robot drives over, and Production Locations
@@ -77,6 +85,19 @@ export interface RouteBinContext {
    * to put a rack down on a slot the operator still sees as occupied.
    */
   recentlyEmptiedCodes: Set<string>;
+  /**
+   * Drop nodes an already-dispatched task is on its way to fill.
+   *
+   * The slot is empty right now, which is exactly the trap: RCS reports it
+   * as free, and every task sent before the first AMR arrives would be
+   * told to go ahead. One rack fits, so the slot belongs to whoever was
+   * sent first and the rest queue.
+   *
+   * Cleared the moment that task reaches a terminal status, because the
+   * node then carries whatever it was given and the ordinary readings take
+   * over again.
+   */
+  claimedDropCodes: Set<string>;
 }
 
 /**
@@ -106,6 +127,7 @@ export function evaluateRouteBins(
     byCode,
     finishGoodCodes,
     recentlyEmptiedCodes,
+    claimedDropCodes,
   }: RouteBinContext,
   { requireKnown = false }: EvaluateOptions = {},
 ): RouteBinVerdict {
@@ -142,6 +164,10 @@ export function evaluateRouteBins(
   if (drop !== pickup && warehouseCodes.has(drop)) {
     const status = byCode.get(drop);
     const blocked =
+      // Already promised to a task that is on its way there. The node is
+      // standing empty and RCS says so, but it will not be by the time a
+      // second AMR arrives.
+      claimedDropCodes.has(drop) ||
       // Finished goods make it occupied whatever RCS says — on screen that
       // node reads "Finish Good Ready", which is not the status a drop is
       // allowed on.
@@ -169,6 +195,30 @@ interface BinDeps {
   warehouseLocationsRepository: IWarehouseLocationsRepository;
   factoryMapsRepository: IFactoryMapsRepository;
   rcsStockStatusService: RcsStockStatusService;
+  customTaskRunsRepository: ICustomTaskRunsRepository;
+}
+
+/**
+ * The last leg of every Custom Task already on the floor — the slots
+ * those tasks are going to fill.
+ *
+ * Only Custom Tasks. A Trolley Task delivering to a warehouse node also
+ * takes the slot, but it books its destination through its own
+ * bookkeeping, and reading its route here would double-count it.
+ */
+async function loadClaimedDropCodes(deps: BinDeps): Promise<Set<string>> {
+  const taskPaths =
+    await deps.customTaskRunsRepository.findActiveDispatchedTaskPaths();
+  const codes = new Set<string>();
+  for (const taskPath of taskPaths) {
+    const legs = taskPath.split(',').map((leg) => leg.trim());
+    const pickup = legs[0];
+    const drop = legs[legs.length - 1];
+    // A round trip ends where it began: it gives the slot back rather
+    // than consuming one, so it claims nothing.
+    if (drop && drop !== pickup) codes.add(drop);
+  }
+  return codes;
 }
 
 /** Active Warehouse Location codes and what they hold — no RCS involved. */
@@ -229,11 +279,16 @@ export async function loadRouteBinContext(
 ): Promise<RouteBinContext> {
   const { warehouseCodes, finishGoodCodes, recentlyEmptiedCodes } =
     await loadWarehouseCodes(deps);
+  const [byCode, claimedDropCodes] = await Promise.all([
+    loadStockStatus(deps),
+    loadClaimedDropCodes(deps),
+  ]);
   return {
     warehouseCodes,
     finishGoodCodes,
     recentlyEmptiedCodes,
-    byCode: await loadStockStatus(deps),
+    claimedDropCodes,
+    byCode,
   };
 }
 
@@ -254,10 +309,16 @@ export async function checkRouteBins(
     return { ready: true };
   }
 
+  const [byCode, claimedDropCodes] = await Promise.all([
+    loadStockStatus(deps),
+    loadClaimedDropCodes(deps),
+  ]);
+
   return evaluateRouteBins(route, {
     warehouseCodes,
     finishGoodCodes,
     recentlyEmptiedCodes,
-    byCode: await loadStockStatus(deps),
+    claimedDropCodes,
+    byCode,
   });
 }

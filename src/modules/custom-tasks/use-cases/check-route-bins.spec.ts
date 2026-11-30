@@ -2,6 +2,7 @@ import { checkRouteBins } from './check-route-bins';
 import type { RcsStockStatusService } from '../../rcs-stock-status/rcs-stock-status.service';
 import type { IFactoryMapsRepository } from '../../factory-maps/repositories/factory-map-repository.interface';
 import type { IWarehouseLocationsRepository } from '../../warehouse-locations/repositories/warehouse-location-repository.interface';
+import type { ICustomTaskRunsRepository } from '../repositories/custom-task-run-repository.interface';
 
 // The RCS instance available in development does not know these bin codes,
 // so the blocking paths cannot be exercised against the live server. These
@@ -39,6 +40,11 @@ function deps(
   finishGoods: string[] = [],
   /** Codes an AMR has just lifted from, with its task still running. */
   recentlyEmptied: string[] = [],
+  /**
+   * taskPaths of Custom Tasks already on the floor. Their LAST leg is a
+   * slot already promised to them.
+   */
+  dispatchedPaths: string[] = [],
 ) {
   const warehouseLocationsRepository = {
     findAll: jest.fn().mockResolvedValue({
@@ -71,10 +77,17 @@ function deps(
     getStockStatusByCode,
   } as unknown as RcsStockStatusService;
 
+  const customTaskRunsRepository = {
+    findActiveDispatchedTaskPaths: jest
+      .fn()
+      .mockResolvedValue(dispatchedPaths),
+  } as unknown as ICustomTaskRunsRepository;
+
   return {
     warehouseLocationsRepository,
     factoryMapsRepository,
     rcsStockStatusService,
+    customTaskRunsRepository,
     getStockStatusByCode,
   };
 }
@@ -258,6 +271,68 @@ describe('checkRouteBins', () => {
     it('still allows it on a plain 0', async () => {
       await expect(
         checkRouteBins(deps({ [WRL12]: EMPTY }), [PT2A, WRL12]),
+      ).resolves.toEqual(READY);
+    });
+  });
+
+  // Three lines all sending finished goods to one shared warehouse point.
+  // The slot reads 0 for all three, because the first AMR has not arrived
+  // yet — so without a claim all three would be sent and two would turn
+  // up at a slot that was taken.
+  describe('a drop slot already promised to a task on the floor', () => {
+    it('holds a second task sent to the same slot', async () => {
+      await expect(
+        checkRouteBins(
+          deps({ [WRL13]: EMPTY }, [], [], [`${WRL12},${WRL13}`]),
+          [PT2A, WRL13],
+        ),
+      ).resolves.toEqual(needEmpty(WRL13));
+    });
+
+    it('lets the first one through when nothing has claimed it', async () => {
+      await expect(
+        checkRouteBins(deps({ [WRL13]: EMPTY }, [], [], []), [PT2A, WRL13]),
+      ).resolves.toEqual(READY);
+    });
+
+    it('does not claim a slot for a task heading somewhere else', async () => {
+      await expect(
+        checkRouteBins(
+          deps({ [WRL13]: EMPTY }, [], [], [`${PT2A},${WRL12}`]),
+          [PT2A, WRL13],
+        ),
+      ).resolves.toEqual(READY);
+    });
+
+    // Only the end of the route is a slot being filled. A warehouse node
+    // merely driven through is not.
+    it('claims only the last leg, not a node in the middle', async () => {
+      await expect(
+        checkRouteBins(
+          deps({ [WRL13]: EMPTY }, [], [], [`${PT2A},${WRL13},${PT2A}`]),
+          [PT2A, WRL13],
+        ),
+      ).resolves.toEqual(READY);
+    });
+
+    // It hands the slot back rather than consuming one.
+    it('claims nothing for a round trip that ends where it started', async () => {
+      await expect(
+        checkRouteBins(
+          deps({ [WRL13]: EMPTY }, [], [], [`${WRL13},${PT2A},${WRL13}`]),
+          [PT2A, WRL13],
+        ),
+      ).resolves.toEqual(READY);
+    });
+
+    // The claim is about the drop end only; collecting from a node is a
+    // separate question that this rule has no opinion on.
+    it('does not block a pickup from a claimed node', async () => {
+      await expect(
+        checkRouteBins(
+          deps({ [WRL13]: FULL }, [], [], [`${WRL12},${WRL13}`]),
+          [WRL13, PT2A],
+        ),
       ).resolves.toEqual(READY);
     });
   });

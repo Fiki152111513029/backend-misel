@@ -27,16 +27,22 @@ function build(options: {
   stock?: Record<string, number>;
   addTaskThrows?: boolean;
   areaNumbers?: (number | null)[];
+  /** taskPaths of runs already on the floor; their last leg is claimed. */
+  dispatchedPaths?: string[];
 }) {
   const findWaitingForBin = jest
     .fn()
     .mockResolvedValue(options.waiting ?? []);
   const markDispatched = jest.fn().mockResolvedValue(undefined);
   const updateWait = jest.fn().mockResolvedValue(undefined);
+  const findActiveDispatchedTaskPaths = jest
+    .fn()
+    .mockResolvedValue(options.dispatchedPaths ?? []);
   const customTaskRunsRepository = {
     findWaitingForBin,
     markDispatched,
     updateWait,
+    findActiveDispatchedTaskPaths,
   };
 
   // Both ends of every fixture route are judged against this set, so the

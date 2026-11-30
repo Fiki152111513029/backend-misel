@@ -77,6 +77,19 @@ export interface ICustomTaskRunsRepository {
    */
   findWaitingForBin(): Promise<CustomTaskRun[]>;
   /**
+   * The taskPaths of runs already on the floor — accepted by RCS and not
+   * yet finished or cancelled.
+   *
+   * Read for their LAST leg, which is the slot each one is going to fill.
+   * A slot an AMR is already carrying a rack towards is spoken for, even
+   * though it is still standing empty, and a second task sent to the same
+   * one would arrive with nowhere to put its load.
+   *
+   * Held runs are excluded: nothing was sent for them, so they have no
+   * claim on anything yet.
+   */
+  findActiveDispatchedTaskPaths(): Promise<string[]>;
+  /**
    * Moves a parked run onto a different condition — used when the end that
    * blocks it changes while it waits (its pickup fills, but the drop has
    * since filled too).

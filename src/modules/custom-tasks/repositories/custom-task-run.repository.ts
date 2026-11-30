@@ -58,6 +58,21 @@ export class CustomTaskRunRepository implements ICustomTaskRunsRepository {
     });
   }
 
+  async findActiveDispatchedTaskPaths(): Promise<string[]> {
+    const runs = await this.prisma.customTaskRun.findMany({
+      where: {
+        status: { in: [TaskStatus.PENDING, TaskStatus.IN_PROGRESS] },
+        cancelledAt: null,
+        // Dispatched only. A run still holding a wait stamp was never sent
+        // to RCS, so no AMR is driving towards its drop and it cannot be
+        // holding that slot against anyone.
+        waitingForBinAt: null,
+      },
+      select: { taskPath: true },
+    });
+    return runs.map((run) => run.taskPath);
+  }
+
   async updateWait(
     id: string,
     waitingForCode: string,
