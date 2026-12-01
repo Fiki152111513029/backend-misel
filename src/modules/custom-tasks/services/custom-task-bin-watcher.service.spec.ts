@@ -192,6 +192,35 @@ describe('CustomTaskBinWatcherService', () => {
       );
     });
 
+    // The tick after. The first task has gone out but its AMR has not
+    // arrived yet, so the node still reports a rack standing there -- the
+    // reading that would otherwise release the second one straight into a
+    // rack that is already spoken for.
+    it('still holds the second one on the next tick, while the first is on its way', async () => {
+      const { service, addTask } = build({
+        waiting: [newer],
+        stock: { WRL12: FULL },
+        dispatchedPaths: ['WRL12,PT2A'],
+      });
+      await service.poll();
+      expect(addTask).not.toHaveBeenCalled();
+    });
+
+    // Once the first task is over, the node is free to be claimed again --
+    // but only after the forklift has put another rack there, which is
+    // what FULL means here.
+    it('releases it once nothing is collecting from that rack any more', async () => {
+      const { service, addTask } = build({
+        waiting: [newer],
+        stock: { WRL12: FULL },
+        dispatchedPaths: [],
+      });
+      await service.poll();
+      expect(addTask).toHaveBeenCalledWith(
+        expect.objectContaining({ orderId: 'A1-newer' }),
+      );
+    });
+
     it('still serves two tasks waiting on different racks', async () => {
       const { service, addTask } = build({
         waiting: [
