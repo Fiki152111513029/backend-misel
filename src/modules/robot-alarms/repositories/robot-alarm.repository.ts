@@ -16,6 +16,17 @@ const EMERGENCY_GRADE = 3;
 // no device's latest alarm event can be older than that.
 const RETENTION_WINDOW_MS = 4 * 24 * 60 * 60 * 1000;
 
+/**
+ * The alarm types the dashboard counts. Anything else RCS reports is
+ * still stored and still listed on the Alarm Logs page, but left out of
+ * the board.
+ *
+ * A fixed list rather than "everything": RCS emits a long tail of types
+ * that mean nothing to this floor, and a board that counts all of them
+ * reads as permanently on fire.
+ */
+const COUNTED_ALARM_TYPES = new Set([1, 3, 12, 21, 28]);
+
 interface LatestAlarmRow {
   deviceNum: string | null;
   deviceName: string | null;
@@ -61,7 +72,23 @@ export class RobotAlarmRepository implements IRobotAlarmsRepository {
       .map(([areaId, count]) => ({ areaId, count }))
       .sort((a, b) => b.count - a.count);
 
-    return { criticalCount, byZone, activeAlarms };
+    // By device, not by alarm. One robot carrying three alarms is one
+    // robot in trouble, and that is the number someone glancing at the
+    // board is actually asking for.
+    const affectedRobots = new Set<string>();
+    for (const alarm of activeAlarms) {
+      const name = alarm.deviceName ?? alarm.deviceNum;
+      if (name) affectedRobots.add(name);
+    }
+    const affectedRobotNames = [...affectedRobots].sort();
+
+    return {
+      criticalCount,
+      byZone,
+      activeAlarms,
+      affectedRobotCount: affectedRobotNames.length,
+      affectedRobotNames,
+    };
   }
 
   // Shared "latest write per (deviceName, alarmCode|alarmType) key wins"
@@ -89,9 +116,21 @@ export class RobotAlarmRepository implements IRobotAlarmsRepository {
 
     // Ascending order means the last write per key wins — that's this
     // alarm's most recent known state.
+    //
+    // Keyed on alarmType, not alarmCode. The two events that have to pair
+    // up — the one raising the alarm (alarmStatus 0) and the one clearing
+    // it (alarmStatus 1) — are matched by device and type, so the same
+    // type reported twice for one device is one alarm, not two.
+    //
+    // The cost of the coarser key is real and worth stating: two genuinely
+    // different alarms that happen to share a type on one robot collapse
+    // into a single entry, and whichever clears first clears both.
     const latestByKey = new Map<string, LatestAlarmRow>();
     for (const row of rows) {
-      const key = `${row.deviceName}::${row.alarmCode ?? `type:${row.alarmType}`}`;
+      if (row.alarmType === null || !COUNTED_ALARM_TYPES.has(row.alarmType)) {
+        continue;
+      }
+      const key = `${row.deviceName}::${row.alarmType}`;
       latestByKey.set(key, row);
     }
     return latestByKey;

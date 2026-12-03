@@ -39,11 +39,23 @@ export interface AlarmDashboardStats {
   criticalCount: number;
   // Currently-active alarm counts grouped by areaId, sorted highest first.
   byZone: AlarmZoneCount[];
-  // Every currently-active alarm (one per device+alarmCode/alarmType key,
-  // whichever alarmStatus was reported most recently) — the same
-  // "latest write per key wins" rule as findActiveDeviceNames(), just
-  // returning the full row instead of only the device name.
+  // Every currently-active alarm (one per device+alarmType key, whichever
+  // alarmStatus was reported most recently) — the same "latest write per
+  // key wins" rule as findActiveDeviceNames(), just returning the full row
+  // instead of only the device name.
   activeAlarms: ActiveAlarmInfo[];
+  /**
+   * How many distinct AMRs currently have at least one active alarm.
+   *
+   * Not the same number as activeAlarms.length: one robot can be carrying
+   * three alarms at once, and "3 alarms" and "3 robots down" are very
+   * different things to read off a board. Counted by deviceName, which is
+   * the field every alarm carries and the one the pairing key is built
+   * from.
+   */
+  affectedRobotCount: number;
+  /** Their names, so the panel can say which ones without a second call. */
+  affectedRobotNames: string[];
 }
 
 export interface RobotAlarmRecord {
