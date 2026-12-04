@@ -29,6 +29,14 @@ export interface ActiveAlarmInfo {
   alarmDesc: string | null;
   alarmGrade: number | null;
   areaId: number | null;
+  /**
+   * When we received the event that put this alarm in its current state.
+   *
+   * Not alarmDateRaw: that is RCS's own string, whose epoch and format are
+   * undocumented and do not parse. This is the one timestamp that can be
+   * turned into "2 min ago" without guessing.
+   */
+  receivedAt: Date;
 }
 
 export interface AlarmDashboardStats {

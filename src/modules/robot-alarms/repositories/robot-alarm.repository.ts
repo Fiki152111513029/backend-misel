@@ -36,6 +36,7 @@ interface LatestAlarmRow {
   alarmGrade: number | null;
   alarmStatus: number | null;
   areaId: number | null;
+  receivedAt: Date;
 }
 
 @Injectable()
@@ -57,6 +58,7 @@ export class RobotAlarmRepository implements IRobotAlarmsRepository {
         alarmDesc: row.alarmDesc,
         alarmGrade: row.alarmGrade,
         areaId: row.areaId,
+        receivedAt: row.receivedAt,
       }));
 
     const criticalCount = activeAlarms.filter(
@@ -111,6 +113,7 @@ export class RobotAlarmRepository implements IRobotAlarmsRepository {
         alarmGrade: true,
         alarmStatus: true,
         areaId: true,
+        receivedAt: true,
       },
     });
 
