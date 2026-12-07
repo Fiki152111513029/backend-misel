@@ -103,6 +103,27 @@ export class ControlTaskRepository implements IControlTasksRepository {
   // Both location tables feed the same picker — a route leg is just an
   // iRayple location code, and the user is free to mix Production and
   // Warehouse codes in any order.
+  findLineLabelSources() {
+    return this.prisma.controlTask.findMany({
+      where: {
+        ...NOT_DELETED,
+        isActive: true,
+        lineStatusEnabled: true,
+        groupName: { not: null },
+      },
+      select: {
+        groupName: true,
+        lineLabelRunningLh: true,
+        lineLabelRunningRh: true,
+        lineLabelChangeLh: true,
+        lineLabelChangeRh: true,
+      },
+      // Same order the picker walks a group in, so whichever member's
+      // wording wins there wins here too.
+      orderBy: [{ groupName: 'asc' }, { name: 'asc' }],
+    });
+  }
+
   async findRouteOptions(): Promise<RouteOption[]> {
     const select = { name: true, iRaypleLocationCode: true } as const;
     const where = { deletedAt: null, isActive: true } as const;

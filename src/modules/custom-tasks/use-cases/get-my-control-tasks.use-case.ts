@@ -28,6 +28,12 @@ export class GetMyControlTasksUseCase {
       // Per task on the wire, but read per group by the picker: any one
       // member switching it on shows the buttons for the whole group.
       lineStatusEnabled: task.lineStatusEnabled,
+      // Read per group as well, and by the same first-non-blank rule: the
+      // picker needs them to label the buttons it is about to draw.
+      lineLabelRunningLh: task.lineLabelRunningLh,
+      lineLabelRunningRh: task.lineLabelRunningRh,
+      lineLabelChangeLh: task.lineLabelChangeLh,
+      lineLabelChangeRh: task.lineLabelChangeRh,
       route: task.route,
       modelProcessCode: task.modelCodeProcess?.name ?? '',
     }));

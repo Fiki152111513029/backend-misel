@@ -1139,6 +1139,20 @@ model ControlTask {
   /// member turns the buttons on for the whole group. Default false: a
   /// group that never asked for them must not grow four buttons.
   lineStatusEnabled  Boolean   @default(false)
+  /// What each of those four buttons says, for this group only.
+  ///
+  /// Per group rather than one set for the whole factory: "LH" and "RH"
+  /// are one line's words, and the line next to it may run a tow and call
+  /// it something else entirely. Held per task and read per group, the
+  /// same arrangement as groupColor above and for the same reason.
+  ///
+  /// Null means "say whatever App Settings says", which is what every
+  /// existing row means the moment this column appears — so adding it
+  /// changes nothing anyone sees until an admin types into one.
+  lineLabelRunningLh String?
+  lineLabelRunningRh String?
+  lineLabelChangeLh  String?
+  lineLabelChangeRh  String?
   modelCodeProcessId String
   // The iRayple location codes to visit, in the order the operator chose.
   // Stored as an ordered list rather than a set: a route may legitimately

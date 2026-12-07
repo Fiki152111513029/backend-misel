@@ -9,6 +9,22 @@ export type ControlTaskWithRelations = ControlTask & {
   assignees: { user: { id: string; username: string; fullName: string } }[];
 };
 
+/**
+ * Just enough of a task to work out what its group's four buttons say.
+ *
+ * Narrow on purpose: the Checking Area board needs the wording and nothing
+ * else, and reading whole task rows there would hand that page far more
+ * than it has any business seeing.
+ */
+export type ControlTaskLineLabels = Pick<
+  ControlTask,
+  | 'groupName'
+  | 'lineLabelRunningLh'
+  | 'lineLabelRunningRh'
+  | 'lineLabelChangeLh'
+  | 'lineLabelChangeRh'
+>;
+
 export interface CreateControlTaskData {
   code: string;
   name: string;
@@ -20,6 +36,14 @@ export interface CreateControlTaskData {
   groupColor?: string | null;
   /** Show the four line-status buttons at the foot of this task's group. */
   lineStatusEnabled?: boolean;
+  /**
+   * What those four buttons say for this group. Null or absent leaves the
+   * group on the App Settings wording.
+   */
+  lineLabelRunningLh?: string | null;
+  lineLabelRunningRh?: string | null;
+  lineLabelChangeLh?: string | null;
+  lineLabelChangeRh?: string | null;
   modelCodeProcessId: string;
   route: string[];
   isActive?: boolean;
@@ -34,6 +58,10 @@ export interface UpdateControlTaskData {
   colorCode?: string | null;
   groupColor?: string | null;
   lineStatusEnabled?: boolean;
+  lineLabelRunningLh?: string | null;
+  lineLabelRunningRh?: string | null;
+  lineLabelChangeLh?: string | null;
+  lineLabelChangeRh?: string | null;
   modelCodeProcessId?: string;
   route?: string[];
   isActive?: boolean;
@@ -83,6 +111,13 @@ export interface IControlTasksRepository {
   findAssignedToUser(userId: string): Promise<ControlTaskWithRelations[]>;
   modelCodeProcessExists(id: string): Promise<boolean>;
   findRouteOptions(): Promise<RouteOption[]>;
+  /**
+   * Every grouped, live task that shows the four line-status buttons, in
+   * the order the picker lists them — so "first non-blank wins" resolves
+   * to the same wording on the Checking Area board as on the button that
+   * was pressed.
+   */
+  findLineLabelSources(): Promise<ControlTaskLineLabels[]>;
   create(data: CreateControlTaskData): Promise<ControlTaskWithRelations>;
   update(
     id: string,

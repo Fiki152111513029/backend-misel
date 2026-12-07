@@ -2,9 +2,11 @@ import { ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import { LineStatusKind } from '@prisma/client';
 import { CONTROL_TASKS_REPOSITORY } from '../../control-tasks/repositories/control-task-repository.interface';
 import type { IControlTasksRepository } from '../../control-tasks/repositories/control-task-repository.interface';
+import { GetAppSettingsUseCase } from '../../app-settings/use-cases/get-app-settings.use-case';
 import { RealtimeService } from '../../realtime/realtime.service';
 import { LINE_STATUSES_REPOSITORY } from '../repositories/line-status-repository.interface';
 import type { ILineStatusesRepository } from '../repositories/line-status-repository.interface';
+import { resolveLineLabel } from './resolve-line-label';
 import { toLineStatusResponse } from './to-line-status-response';
 
 /**
@@ -23,6 +25,7 @@ export class RaiseLineStatusUseCase {
     @Inject(CONTROL_TASKS_REPOSITORY)
     private readonly controlTasksRepository: IControlTasksRepository,
     private readonly realtime: RealtimeService,
+    private readonly getAppSettings: GetAppSettingsUseCase,
   ) {}
 
   async execute(userId: string, groupName: string, kind: LineStatusKind) {
@@ -49,6 +52,16 @@ export class RaiseLineStatusUseCase {
     // the endpoint that already has the permission check and the shape.
     this.realtime.publish('line-status');
 
-    return toLineStatusResponse(status);
+    // Resolved from the caller's own tasks, which are already loaded and
+    // already narrowed to this group — the same rows the picker drew the
+    // button from, so the reply cannot disagree with what was pressed.
+    const settings = await this.getAppSettings.execute();
+    const label = resolveLineLabel(
+      kind,
+      myTasks.filter((task) => task.groupName === groupName),
+      settings,
+    );
+
+    return toLineStatusResponse(status, label);
   }
 }

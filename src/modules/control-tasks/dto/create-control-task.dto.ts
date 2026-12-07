@@ -60,6 +60,42 @@ export class CreateControlTaskDto {
   @IsBoolean()
   lineStatusEnabled?: boolean;
 
+  // What those four buttons say for this group. Read per group like the
+  // flag above, so filling them in on any one member renames the buttons
+  // for the whole group.
+  //
+  // Left out or sent empty, the group keeps using the App Settings
+  // wording — that is what makes this safe to add to every existing task
+  // at once. 60 characters because the button is one line on a phone; the
+  // page shrinks the text to fit, but past that it stops being readable.
+  @ApiPropertyOptional({
+    example: 'SAAT INI RUNNING CHA',
+    description:
+      'What the first running button says for this group; omit to use the App Settings wording',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  lineLabelRunningLh?: string;
+
+  @ApiPropertyOptional({ example: 'SAAT INI RUNNING TOW' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  lineLabelRunningRh?: string;
+
+  @ApiPropertyOptional({ example: 'REQUEST GANTI CHA' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  lineLabelChangeLh?: string;
+
+  @ApiPropertyOptional({ example: 'REQUEST GANTI TOW' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60)
+  lineLabelChangeRh?: string;
+
   @ApiProperty({ format: 'uuid' })
   @IsUUID()
   modelCodeProcessId!: string;
