@@ -23,6 +23,27 @@ export const APP_SETTING_DEFAULTS = {
    * separating them on screen — see WarehouseBinContent in the schema.
    */
   'bin.label.finishGood': 'Finish Good Ready',
+  /**
+   * What each of the four line-status buttons says.
+   *
+   * One setting per button, not one per side: a floor that renames "RH"
+   * to "TOW" on the request button may well want the running button left
+   * alone, and tying the two together makes that impossible.
+   *
+   * The same words are used on the Checking Area board, prefixed with the
+   * line's name — so "WRL23L" plus "SAAT INI RUNNING LH". Keeping one
+   * label per button rather than one for the button and another for the
+   * board means the two can never drift apart.
+   *
+   * Wording only. There are still exactly four buttons, they still map to
+   * the four LineStatusKind values stored in the database, and the
+   * blue/red colouring still follows the LH/RH in the kind — renaming one
+   * changes no stored row and no task behaviour.
+   */
+  'line.label.runningLh': 'SAAT INI RUNNING LH',
+  'line.label.runningRh': 'SAAT INI RUNNING RH',
+  'line.label.changeLh': 'REQUEST GANTI LH',
+  'line.label.changeRh': 'REQUEST GANTI RH',
 } as const;
 
 export type AppSettingKey = keyof typeof APP_SETTING_DEFAULTS;

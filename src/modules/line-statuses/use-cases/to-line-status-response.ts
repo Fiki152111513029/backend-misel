@@ -4,7 +4,7 @@ import type { LineStatusWithRaiser } from '../repositories/line-status-repositor
  * The shape Checking Area reads.
  *
  * Deliberately just the facts — which line, which of the four things it is
- * saying, who said it and when. The sentence ("WRL31 SEDANG RUNNING LH") is
+ * saying, who said it and when. The sentence ("WRL31 SAAT INI RUNNING LH") is
  * written by the page, the same way warehouse notices are worded there, so
  * rewording it never needs a backend deploy.
  */
