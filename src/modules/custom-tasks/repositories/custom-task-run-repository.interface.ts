@@ -102,10 +102,18 @@ export interface ICustomTaskRunsRepository {
    * Held runs are excluded: nothing was sent for them, so they have no
    * claim on anything yet.
    *
-   * `since` bounds how long a claim can last. A run whose terminal webhook
-   * never arrives sits at IN_PROGRESS for good, and without the bound its
-   * claim would take that node off the floor permanently — a queued task
-   * would wait on a condition that reads satisfied and never be released.
+   * `since` bounds how long a claim can last, measured from when RCS took
+   * the run (`dispatchedAt`), not from when the operator asked for it. A
+   * run whose terminal webhook never arrives sits at IN_PROGRESS for good,
+   * and without the bound its claim would take that node off the floor
+   * permanently — a queued task would wait on a condition that reads
+   * satisfied and never be released.
+   *
+   * The distinction is not academic: a run parked on an empty rack is
+   * created when the operator scans and dispatched whenever the forklift
+   * gets to it. Bounding on creation time made every such run arrive on
+   * the floor with an already-expired claim, so the next task queued on
+   * that rack was released behind it and both AMRs drove to one pallet.
    */
   findActiveDispatchedTaskPaths(since: Date): Promise<string[]>;
   /**

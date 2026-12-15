@@ -1225,6 +1225,19 @@ model CustomTaskRun {
   // edited while it waits. Null on rows written before holding existed.
   fromSystem       String?
   priority         Int?
+  /// When RCS actually accepted the run — the moment its route legs became
+  /// spoken for, and what the node-claim window is measured from.
+  ///
+  /// Not the same thing as createdAt. For a run that was parked waiting on
+  /// a rack, createdAt is when the operator asked, which can be hours
+  /// earlier. Measuring the claim from createdAt meant a run that waited
+  /// out the window went to RCS already "expired", holding nothing — so
+  /// the next task queued on the same rack was released behind it and two
+  /// AMRs drove to one pallet.
+  ///
+  /// Null while a run is still held: nothing has been sent, so it claims
+  /// nothing.
+  dispatchedAt     DateTime?
   robotId          String?
   operatorId       String
   createdAt        DateTime   @default(now())
@@ -1240,6 +1253,9 @@ model CustomTaskRun {
   @@index([createdAt])
   // The watcher polls for held runs on a timer, so this must not be a scan.
   @@index([waitingForBinAt])
+  // Every bin check reads the dispatched runs still inside the claim
+  // window, which is a filter on this column.
+  @@index([dispatchedAt])
   @@map("custom_task_runs")
 }
 

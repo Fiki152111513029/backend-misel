@@ -9,6 +9,7 @@ import {
   evaluateRouteBins,
   loadRouteBinContext,
 } from '../use-cases/check-route-bins';
+import type { RouteBinContext } from '../use-cases/check-route-bins';
 import { TaskOrderService } from '../../tasks/services/task-order.service';
 import { RealtimeService } from '../../realtime/realtime.service';
 import { DEFAULT_PRIORITY } from '../use-cases/resolve-custom-task';
@@ -73,10 +74,11 @@ export class CustomTaskBinWatcherService {
       customTaskRunsRepository: this.customTaskRunsRepository,
     });
 
-    // One pallet per rack, so one task per rack per tick. findWaitingForBin
-    // returns oldest first, so claiming each code once here means the task
-    // asked for first is the one that gets it; the rest keep waiting.
-    const claimed = new Set<string>();
+    // FIFO falls out of the order alone: findWaitingForBin returns oldest
+    // first, and each dispatch below takes its route's nodes out of
+    // circulation for the rest of the tick. So of several runs queued on
+    // one rack, the one asked for first is the one that gets it and the
+    // rest are judged against a floor that already has it spoken for.
     let dispatched = false;
 
     for (const run of waiting) {
@@ -93,22 +95,9 @@ export class CustomTaskBinWatcherService {
       if (!verdict.ready) {
         // Still blocked — and possibly by the other end now, so keep the
         // stored condition in step with what it is actually waiting for.
-        if (
-          verdict.code !== run.waitingForCode ||
-          verdict.needStatus !== run.waitingForStatus
-        ) {
-          await this.customTaskRunsRepository.updateWait(
-            run.id,
-            verdict.code,
-            verdict.needStatus,
-          );
-        }
+        await this.rememberWait(run, verdict.code, verdict.needStatus);
         continue;
       }
-
-      const code = run.waitingForCode ?? route[0];
-      if (claimed.has(code)) continue;
-      claimed.add(code);
 
       try {
         await this.taskOrderService.addTask({
@@ -121,18 +110,26 @@ export class CustomTaskBinWatcherService {
           taskOrderDetail: [{ taskPath: run.taskPath }],
         });
       } catch (error) {
-        // Leave the run waiting and let the rack be claimed again next
-        // tick. A refusal here is usually RCS being unreachable or busy,
-        // which the next poll may well get past — dropping the task
-        // instead would lose work the operator believes is queued.
-        claimed.delete(code);
+        // Nothing was claimed, so the next run on this rack may still try
+        // in the same tick. A refusal here is
+        // usually RCS being unreachable or busy, which the next poll may
+        // well get past — and holding the rack back over it would stall
+        // the queue for a reason that has nothing to do with the rack.
         this.logger.warn(
-          `Held custom task ${run.orderId} could not be dispatched once ${code} was ready: ${error}`,
+          `Held custom task ${run.orderId} could not be dispatched once ${
+            run.waitingForCode ?? route[0]
+          } was ready: ${error}`,
         );
         continue;
       }
 
       await this.customTaskRunsRepository.markDispatched(run.id);
+      // Both ends are spoken for from this moment, for every run still to
+      // be judged in this tick. The stored claims were read before the
+      // loop started, so without this the run right behind would be
+      // measured against a floor that no longer exists — which is how two
+      // AMRs ended up sent to one pallet.
+      claimRoute(context, route);
       dispatched = true;
       this.logger.log(
         `Held custom task ${run.orderId} dispatched — its route bins are ready`,
@@ -143,4 +140,35 @@ export class CustomTaskBinWatcherService {
     // stop showing these as waiting.
     if (dispatched) this.realtime.publish('custom-tasks');
   }
+
+  /**
+   * Keeps the stored wait in step with what the run is actually blocked
+   * on, writing only when it has moved.
+   */
+  private async rememberWait(
+    run: {
+      id: string;
+      waitingForCode: string | null;
+      waitingForStatus: string | null;
+    },
+    code: string,
+    needStatus: string,
+  ): Promise<void> {
+    if (code === run.waitingForCode && needStatus === run.waitingForStatus) {
+      return;
+    }
+    await this.customTaskRunsRepository.updateWait(run.id, code, needStatus);
+  }
+}
+
+/**
+ * Marks both ends of a just-dispatched route as taken, for the rest of
+ * this tick. Mirrors what loadClaimedCodes derives from the database for
+ * runs dispatched earlier.
+ */
+function claimRoute(context: RouteBinContext, route: string[]): void {
+  const pickup = route[0];
+  const drop = route[route.length - 1];
+  if (pickup) context.claimedPickupCodes.add(pickup);
+  if (drop && drop !== pickup) context.claimedDropCodes.add(drop);
 }

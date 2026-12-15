@@ -40,6 +40,11 @@ export class CustomTaskRunRepository implements ICustomTaskRunsRepository {
         waitingForCode: waitingForCode ?? null,
         waitingForStatus: waitingForCode ? (waitingForStatus ?? null) : null,
         waitingForBinAt: waitingForCode ? new Date() : null,
+        // A row written without a wait stamp was created because RCS had
+        // just accepted the task, so it is already on the floor and its
+        // claim on both route ends starts now. A held row claims nothing
+        // until the watcher sends it.
+        dispatchedAt: waitingForCode ? null : new Date(),
       },
     });
   }
@@ -87,7 +92,12 @@ export class CustomTaskRunRepository implements ICustomTaskRunsRepository {
         // Old enough to be stuck rather than running. See the interface:
         // a claim that never expires turns one lost webhook into a node
         // nobody can ever use again.
-        createdAt: { gte: since },
+        //
+        // Measured from when RCS took it, not from createdAt. A run that
+        // sat parked on an empty rack for longer than the window would
+        // otherwise be dispatched already expired, claiming neither end —
+        // which is exactly how two tasks queued on one rack both went.
+        dispatchedAt: { gte: since },
       },
       select: { taskPath: true },
     });
@@ -112,6 +122,10 @@ export class CustomTaskRunRepository implements ICustomTaskRunsRepository {
         waitingForBinAt: null,
         waitingForCode: null,
         waitingForStatus: null,
+        // The run leaves the queue and goes on the floor at this instant,
+        // however long it waited to get here. Its claim on both ends of
+        // the route runs from now.
+        dispatchedAt: new Date(),
       },
     });
   }

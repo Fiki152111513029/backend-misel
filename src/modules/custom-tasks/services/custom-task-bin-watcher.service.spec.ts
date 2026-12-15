@@ -30,9 +30,7 @@ function build(options: {
   /** taskPaths of runs already on the floor; their last leg is claimed. */
   dispatchedPaths?: string[];
 }) {
-  const findWaitingForBin = jest
-    .fn()
-    .mockResolvedValue(options.waiting ?? []);
+  const findWaitingForBin = jest.fn().mockResolvedValue(options.waiting ?? []);
   const markDispatched = jest.fn().mockResolvedValue(undefined);
   const updateWait = jest.fn().mockResolvedValue(undefined);
   const findActiveDispatchedTaskPaths = jest
@@ -218,6 +216,37 @@ describe('CustomTaskBinWatcherService', () => {
       await service.poll();
       expect(addTask).toHaveBeenCalledWith(
         expect.objectContaining({ orderId: 'A1-newer' }),
+      );
+    });
+
+    // The same contention at the other end of the route. The claims read
+    // before the loop describe the floor as it was when the tick began, so
+    // unless a dispatch takes its own route out of circulation as it goes,
+    // the run right behind is judged against a slot already given away.
+    it('takes the drop slot too, so a second task is not sent to fill it', async () => {
+      const { service, addTask } = build({
+        waiting: [
+          run({
+            id: 'drop-a',
+            orderId: 'A1-drop-a',
+            taskPath: 'WRL12,WRL13',
+            waitingForCode: 'WRL12',
+          }),
+          run({
+            id: 'drop-b',
+            orderId: 'A1-drop-b',
+            taskPath: 'PT2A,WRL13',
+            waitingForCode: 'WRL13',
+            waitingForStatus: '0',
+            createdAt: new Date('2026-01-02T00:00:00Z'),
+          }),
+        ],
+        stock: { WRL12: FULL, WRL13: EMPTY },
+      });
+      await service.poll();
+      expect(addTask).toHaveBeenCalledTimes(1);
+      expect(addTask).toHaveBeenCalledWith(
+        expect.objectContaining({ orderId: 'A1-drop-a' }),
       );
     });
 
