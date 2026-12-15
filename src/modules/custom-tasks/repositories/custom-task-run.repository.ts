@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma, TaskStatus } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { MANUAL_CODE } from '../use-cases/manual-task.constants';
 import {
   CreateCustomTaskRunData,
   FindAllCustomTaskRunsParams,
@@ -40,6 +41,22 @@ export class CustomTaskRunRepository implements ICustomTaskRunsRepository {
         waitingForStatus: waitingForCode ? (waitingForStatus ?? null) : null,
         waitingForBinAt: waitingForCode ? new Date() : null,
       },
+    });
+  }
+
+  findActiveManual() {
+    return this.prisma.customTaskRun.findMany({
+      where: {
+        // The prefix the manual path writes, and the one thing that tells
+        // a manual run from a registered one — controlTaskId is null for
+        // a manual run, but also for a registered run whose Control Task
+        // has since been deleted.
+        code: MANUAL_CODE,
+        status: { in: [TaskStatus.PENDING, TaskStatus.IN_PROGRESS] },
+        cancelledAt: null,
+      },
+      include: WITH_RELATIONS,
+      orderBy: { createdAt: 'desc' },
     });
   }
 

@@ -25,6 +25,7 @@ import { RobotStatusSummaryQueryDto } from '../dto/robot-status-summary-query.dt
 import { RobotStatusMonthlyQueryDto } from '../dto/robot-status-monthly-query.dto';
 import { UpdateRobotDto } from '../dto/update-robot.dto';
 import { RobotTelemetryService } from '../services/robot-telemetry.service';
+import { RobotPositionBroadcastService } from '../services/robot-position-broadcast.service';
 import { ControlRobotUseCase } from '../use-cases/control-robot.use-case';
 import { CreateRobotUseCase } from '../use-cases/create-robot.use-case';
 import { DeleteRobotUseCase } from '../use-cases/delete-robot.use-case';
@@ -55,6 +56,7 @@ export class RobotController {
     private readonly getRobotTaskSummaryUseCase: GetRobotTaskSummaryUseCase,
     private readonly getRobotStatusSummaryUseCase: GetRobotStatusSummaryUseCase,
     private readonly getRobotStatusMonthlySummaryUseCase: GetRobotStatusMonthlySummaryUseCase,
+    private readonly robotPositionBroadcastService: RobotPositionBroadcastService,
   ) {}
 
   @Post()
@@ -112,6 +114,22 @@ export class RobotController {
     return {
       success: true,
       message: 'Robot system status retrieved successfully',
+      data,
+    };
+  }
+
+  // Above :id, like fleet-status, or Nest reads "positions" as an id.
+  @Get('positions')
+  @Permissions('robot.read')
+  @ApiOperation({
+    summary:
+      'Where every robot is right now — what the Factory Map polls to move its markers. Served from the telemetry cache, so it never reaches RCS',
+  })
+  async positions() {
+    const data = await this.robotPositionBroadcastService.currentPositions();
+    return {
+      success: true,
+      message: 'Robot positions retrieved successfully',
       data,
     };
   }

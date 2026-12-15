@@ -10,12 +10,26 @@ import * as https from 'https';
 import { URL } from 'url';
 import type { TaskWithRelations } from '../repositories/task-repository.interface';
 
+export interface TaskOrderDetail {
+  taskPath: string;
+  /**
+   * The AMR to run this leg on, as its device serial (Robot
+   * .amrDeviceSerialNo) — the same identifier cancelTask calls
+   * deviceNumber.
+   *
+   * Omitted is the normal case and means "RCS picks". Sent, RCS is being
+   * told which robot, which is only ever what an operator asked for by
+   * hand: nothing in this app chooses a robot on its own.
+   */
+  deviceNum?: string;
+}
+
 export interface TaskOrderPayload {
   modelProcessCode: string;
   priority: number;
   fromSystem: string;
   orderId: string;
-  taskOrderDetail: { taskPath: string }[];
+  taskOrderDetail: TaskOrderDetail[];
 }
 
 /** Payload RCS expects at TASK_CANCEL_ORDER_URL (/ics/out/task/cancelTask). */

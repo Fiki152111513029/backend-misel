@@ -15,7 +15,12 @@ export type CustomTaskRunForCancel = Prisma.CustomTaskRunGetPayload<{
 
 export interface CreateCustomTaskRunData {
   orderId: string;
-  controlTaskId: string;
+  /**
+   * Null for a Manual Task — the operator built the route by hand, so
+   * there is no registered Control Task for the row to point at. The
+   * column has always been nullable; this says when that happens.
+   */
+  controlTaskId: string | null;
   code: string;
   name: string;
   taskPath: string;
@@ -70,6 +75,15 @@ export interface ICustomTaskRunsRepository {
   findActiveByControlTaskId(
     controlTaskId: string,
   ): Promise<CustomTaskRun | null>;
+  /**
+   * Manual Task runs still on the floor, newest first — what the Manual
+   * Task page lists under the form.
+   *
+   * Only manual ones: the page offers controls over the robot running the
+   * task, and a page about sending manual tasks has no business handing
+   * out a Pause button for somebody else's registered Custom Task.
+   */
+  findActiveManual(): Promise<CustomTaskRunWithRelations[]>;
   /**
    * Runs held back waiting for their pickup bin, oldest first. FIFO matters:
    * when two tasks wait on the same rack, the one asked for first is the one

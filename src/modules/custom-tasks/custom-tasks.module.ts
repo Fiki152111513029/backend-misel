@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ControlTasksModule } from '../control-tasks/control-tasks.module';
 import { FactoryMapsModule } from '../factory-maps/factory-maps.module';
+import { ModelCodeProcessesModule } from '../model-code-processes/model-code-processes.module';
+import { RobotsModule } from '../robots/robots.module';
 import { RcsStockStatusModule } from '../rcs-stock-status/rcs-stock-status.module';
 import { TasksModule } from '../tasks/tasks.module';
 import { WarehouseLocationsModule } from '../warehouse-locations/warehouse-locations.module';
@@ -12,7 +14,10 @@ import { CancelCustomTaskRunUseCase } from './use-cases/cancel-custom-task-run.u
 import { GetCustomTaskRunsUseCase } from './use-cases/get-custom-task-runs.use-case';
 import { GetMyControlTasksUseCase } from './use-cases/get-my-control-tasks.use-case';
 import { LookupCustomTaskUseCase } from './use-cases/lookup-custom-task.use-case';
+import { GetActiveManualTasksUseCase } from './use-cases/get-active-manual-tasks.use-case';
+import { GetManualTaskOptionsUseCase } from './use-cases/get-manual-task-options.use-case';
 import { ReleaseCustomTaskUseCase } from './use-cases/release-custom-task.use-case';
+import { ReleaseManualTaskUseCase } from './use-cases/release-manual-task.use-case';
 
 // The operator-facing side of Customize Control Task: scan an code, confirm
 // what it resolves to, send it to RCS. It owns no tables of its own — the
@@ -28,6 +33,10 @@ import { ReleaseCustomTaskUseCase } from './use-cases/release-custom-task.use-ca
     WarehouseLocationsModule,
     FactoryMapsModule,
     RcsStockStatusModule,
+    // Manual Task picks its process from the same catalogue a Control
+    // Task is given one from, and offers the AMRs that are free right now.
+    ModelCodeProcessesModule,
+    RobotsModule,
   ],
   controllers: [CustomTaskController],
   providers: [
@@ -37,6 +46,9 @@ import { ReleaseCustomTaskUseCase } from './use-cases/release-custom-task.use-ca
     GetCustomTaskRunsUseCase,
     GetMyControlTasksUseCase,
     CancelCustomTaskRunUseCase,
+    GetManualTaskOptionsUseCase,
+    GetActiveManualTasksUseCase,
+    ReleaseManualTaskUseCase,
     CustomTaskBinWatcherService,
   ],
   exports: [CUSTOM_TASK_RUNS_REPOSITORY],

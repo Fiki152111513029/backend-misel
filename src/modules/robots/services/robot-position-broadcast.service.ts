@@ -17,6 +17,18 @@ const MIN_BROADCAST_INTERVAL_MS = 200;
 /** How long the robot list is reused before being re-read from the database. */
 const ROSTER_TTL_MS = 30_000;
 
+/** One robot's place on the floor, as both the push and the GET send it. */
+export interface RobotPosition {
+  id: string;
+  areaId: number | null;
+  x: number;
+  y: number;
+  orientation: number;
+  state: string | null;
+  battery: number | null;
+  payload: string | null;
+}
+
 /**
  * Turns telemetry into the position push the maps draw from.
  *
@@ -62,6 +74,36 @@ export class RobotPositionBroadcastService {
     }, MIN_BROADCAST_INTERVAL_MS - since);
   }
 
+  /**
+   * Where every robot is right now, as the maps draw it.
+   *
+   * Read straight out of the telemetry cache: no RCS call, and between
+   * roster refreshes no database read either, so asking for this on a
+   * timer costs about as little as being pushed it. That is what lets the
+   * 2D map poll several times a second without touching the fleet server.
+   */
+  async currentPositions(): Promise<RobotPosition[]> {
+    const robots = await this.getRoster();
+    if (robots.length === 0) return [];
+
+    // No refresh: this must never reach RCS. Whatever the cache holds —
+    // pushed reports, or the poller's last fetch — is what goes out.
+    const merged = await this.robotTelemetryService.mergeByDevice(robots);
+
+    return merged
+      .filter((robot) => robot.positionX != null && robot.positionY != null)
+      .map((robot) => ({
+        id: robot.id,
+        areaId: robot.areaId ?? null,
+        x: robot.positionX as number,
+        y: robot.positionY as number,
+        orientation: robot.orientation ?? 0,
+        state: robot.state ?? null,
+        battery: robot.battery ?? null,
+        payload: robot.payload ?? null,
+      }));
+  }
+
   /** Sends straight away, bypassing the throttle — used by the poller. */
   async broadcast(): Promise<void> {
     if (this.running) return;
@@ -69,27 +111,9 @@ export class RobotPositionBroadcastService {
     this.lastBroadcastAt = Date.now();
 
     try {
-      const robots = await this.getRoster();
-      if (robots.length === 0) return;
-
-      // No refresh: this must never reach RCS. Whatever the cache holds —
-      // pushed reports, or the poller's last fetch — is what goes out.
-      const merged = await this.robotTelemetryService.mergeByDevice(robots);
-
-      this.realtime.publishRobotPositions(
-        merged
-          .filter((robot) => robot.positionX != null && robot.positionY != null)
-          .map((robot) => ({
-            id: robot.id,
-            areaId: robot.areaId ?? null,
-            x: robot.positionX as number,
-            y: robot.positionY as number,
-            orientation: robot.orientation ?? 0,
-            state: robot.state ?? null,
-            battery: robot.battery ?? null,
-            payload: robot.payload ?? null,
-          })),
-      );
+      const positions = await this.currentPositions();
+      if (positions.length === 0) return;
+      this.realtime.publishRobotPositions(positions);
     } catch (error) {
       this.logger.warn(`Failed to broadcast robot positions: ${error}`);
     } finally {

@@ -14,11 +14,15 @@ import { Permissions } from '../../auth/decorators/permissions.decorator';
 import type { AuthRequestUser } from '../../auth/types/auth-request-user.type';
 import { CustomTaskRunQueryDto } from '../dto/custom-task-run-query.dto';
 import { ReleaseCustomTaskDto } from '../dto/release-custom-task.dto';
+import { ReleaseManualTaskDto } from '../dto/release-manual-task.dto';
 import { CancelCustomTaskRunUseCase } from '../use-cases/cancel-custom-task-run.use-case';
 import { GetCustomTaskRunsUseCase } from '../use-cases/get-custom-task-runs.use-case';
 import { GetMyControlTasksUseCase } from '../use-cases/get-my-control-tasks.use-case';
 import { LookupCustomTaskUseCase } from '../use-cases/lookup-custom-task.use-case';
+import { GetActiveManualTasksUseCase } from '../use-cases/get-active-manual-tasks.use-case';
+import { GetManualTaskOptionsUseCase } from '../use-cases/get-manual-task-options.use-case';
 import { ReleaseCustomTaskUseCase } from '../use-cases/release-custom-task.use-case';
+import { ReleaseManualTaskUseCase } from '../use-cases/release-manual-task.use-case';
 
 @ApiTags('Custom Tasks')
 @ApiBearerAuth('access-token')
@@ -30,7 +34,70 @@ export class CustomTaskController {
     private readonly releaseCustomTaskUseCase: ReleaseCustomTaskUseCase,
     private readonly getCustomTaskRunsUseCase: GetCustomTaskRunsUseCase,
     private readonly cancelCustomTaskRunUseCase: CancelCustomTaskRunUseCase,
+    private readonly getManualTaskOptionsUseCase: GetManualTaskOptionsUseCase,
+    private readonly releaseManualTaskUseCase: ReleaseManualTaskUseCase,
+    private readonly getActiveManualTasksUseCase: GetActiveManualTasksUseCase,
   ) {}
+
+  @Get('manual/active')
+  @Permissions('manual-task.read')
+  @ApiOperation({
+    summary:
+      'Manual Tasks still on the floor, newest first — the table under the Manual Task form',
+  })
+  async manualActive() {
+    const data = await this.getActiveManualTasksUseCase.execute();
+    return {
+      success: true,
+      message: 'Active Manual Tasks retrieved successfully',
+      data,
+    };
+  }
+
+  // Both manual routes are literal and sit above @Get('lookup/:code')
+  // below for the same reason 'mine' does — otherwise Nest reads
+  // "manual" as a scanned code.
+  @Get('manual/options')
+  @Permissions('manual-task.read')
+  @ApiOperation({
+    summary:
+      'The legs and processes a Manual Task can be built from — the Manual Task form',
+  })
+  async manualOptions() {
+    const data = await this.getManualTaskOptionsUseCase.execute();
+    return {
+      success: true,
+      message: 'Manual Task options retrieved successfully',
+      data,
+    };
+  }
+
+  // Its own permission rather than custom-task.create: that one lets an
+  // operator run the routes an admin registered for them, while this one
+  // lets them send an AMR anywhere at all. Granting the first should not
+  // quietly grant the second.
+  //
+  // Opening the form and sending from it are separate codes, as everywhere
+  // else — and they have to be, since a create whose matching read was
+  // not granted is stripped by resolveGrantedPermissions.
+  @Post('manual')
+  @Permissions('manual-task.create')
+  @ApiOperation({
+    summary:
+      'Send an AMR along a route built by hand. Same bin rules and same history as a registered Custom Task',
+  })
+  async releaseManual(
+    @Body() dto: ReleaseManualTaskDto,
+    @CurrentUser() user: AuthRequestUser,
+  ) {
+    const data = await this.releaseManualTaskUseCase.execute(
+      dto.routes,
+      dto.modelCodeProcessId,
+      user.userId,
+      dto.robotId,
+    );
+    return { success: true, message: 'Manual Task submitted', data };
+  }
 
   @Get('runs')
   @Permissions('custom-task.read')

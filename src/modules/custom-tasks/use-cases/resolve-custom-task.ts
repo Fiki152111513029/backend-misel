@@ -9,13 +9,35 @@ import type {
 export const DEFAULT_PRIORITY = 6;
 
 export interface CustomTaskPreview {
-  controlTaskId: string;
+  /**
+   * Null for a Manual Task, which has no registered Control Task behind
+   * it — the operator typed the route. Everything downstream treats that
+   * as "nothing to guard against a second run of", since there is no task
+   * for a second run to be of.
+   */
+  controlTaskId: string | null;
   code: string;
   name: string;
   /** The line that owns this task — what warehouse notices name as asking. */
   groupName: string | null;
   route: string[];
   taskPath: string;
+  /**
+   * One entry per taskOrderDetail row RCS is sent.
+   *
+   * A registered Control Task is one journey and leaves this unset, so it
+   * goes as a single row built from taskPath. A Manual Task may be several
+   * at once — "double shelf" is two shelves moved under one order — and
+   * each pair becomes its own row. `route` stays the flat list of every
+   * leg, because the bin rules read its first and last.
+   */
+  taskPaths?: string[];
+  /**
+   * Run it on this AMR, by device serial. Unset means RCS chooses, which
+   * is what every registered Control Task does — only Manual Task offers
+   * the operator a say.
+   */
+  deviceNum?: string | null;
   modelProcessCode: string;
   fromSystem: string;
   priority: number;

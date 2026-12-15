@@ -631,6 +631,25 @@ const PERMISSIONS: PermissionSeed[] = [
     name: 'Cancel Custom Task',
     description: 'Cancel a pending or in-progress Custom Task run',
   },
+  // Manual Task — sending an AMR along a route the operator builds on the
+  // spot. Kept apart from custom-task.* because the two are not the same
+  // trust: that one runs the routes an admin registered, this one goes
+  // anywhere on the map.
+  //
+  // Read and create, not create alone: resolveGrantedPermissions drops a
+  // write whose own resource read was not granted, so a lone
+  // manual-task.create is stripped before it reaches anyone.
+  {
+    code: 'manual-task.read',
+    name: 'Access Manual Task',
+    description:
+      'Open the Manual Task page and see the legs a route can be built from',
+  },
+  {
+    code: 'manual-task.create',
+    name: 'Send Manual Task',
+    description: 'Send an AMR along a route built by hand',
+  },
   // Checking Area — comparing RCS's bin status against the floor, and
   // correcting it. Read is the comparison; update is the correction.
   {
