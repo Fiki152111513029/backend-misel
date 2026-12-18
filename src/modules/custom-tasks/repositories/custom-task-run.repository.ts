@@ -171,6 +171,11 @@ export class CustomTaskRunRepository implements ICustomTaskRunsRepository {
     }
 
     const where: Prisma.CustomTaskRunWhereInput = {
+      ...(params.kind === 'manual'
+        ? { code: MANUAL_CODE }
+        : params.kind === 'registered'
+          ? { code: { not: MANUAL_CODE } }
+          : {}),
       ...(params.search
         ? {
             OR: [

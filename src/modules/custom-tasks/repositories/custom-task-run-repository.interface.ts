@@ -42,9 +42,21 @@ export interface CreateCustomTaskRunData {
 export type CustomTaskRunSortBy = 'createdAt' | 'code' | 'name';
 export type SortOrder = 'asc' | 'desc';
 
+/**
+ * Which kind of run a listing is about.
+ *
+ * Both live in the same table and are told apart by `code`: a Manual Task
+ * writes MANUAL_CODE, a registered one writes its Control Task's code.
+ * Not by controlTaskId being null — that is also true of a registered run
+ * whose Control Task has since been deleted.
+ */
+export type CustomTaskRunKind = 'manual' | 'registered';
+
 export interface FindAllCustomTaskRunsParams {
   page: number;
   limit: number;
+  /** Both kinds when left out — what All Tasks > Task Custom shows. */
+  kind?: CustomTaskRunKind;
   /** Matches code, name or orderId. */
   search?: string;
   status?: TaskStatus;

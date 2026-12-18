@@ -54,7 +54,25 @@ export class CustomTaskController {
     };
   }
 
-  // Both manual routes are literal and sit above @Get('lookup/:code')
+  @Get('manual/runs')
+  @Permissions('manual-task.read')
+  @ApiOperation({
+    summary:
+      'History of Manual Tasks sent to RCS, newest first, with their live status (page, limit, search, status, date, sortBy, sortOrder) — the All Tasks > Task Manual page',
+  })
+  async manualRuns(@Query() query: CustomTaskRunQueryDto) {
+    // 'manual' is fixed here rather than taken from the query: this route
+    // is behind manual-task.read, and letting the caller widen it would
+    // hand out the registered runs that custom-task.read guards.
+    const data = await this.getCustomTaskRunsUseCase.execute(query, 'manual');
+    return {
+      success: true,
+      message: 'Manual Task runs retrieved successfully',
+      data,
+    };
+  }
+
+  // Every manual route is literal and sits above @Get('lookup/:code')
   // below for the same reason 'mine' does — otherwise Nest reads
   // "manual" as a scanned code.
   @Get('manual/options')
